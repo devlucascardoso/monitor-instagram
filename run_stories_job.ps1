@@ -1,0 +1,363 @@
+param(
+    [string]$ProjectRoot = $PSScriptRoot,
+    [string]$PythonExe = "python",
+    [int]$MaxAttempts = 3,
+    [int[]]$BackoffSeconds = @(30, 90),
+    [int]$ZeroExtractedConsecutiveAlertThreshold = 3
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
+$jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
+$runLogDir = Join-Path $resolvedProjectRoot "runs\logs"
+$jobLogPath = Join-Path $jobLogDir ("stories_job_{0}.log" -f (Get-Date -Format "yyyyMMdd"))
+
+$configPath = Join-Path $resolvedProjectRoot "config.json"
+$configObj = $null
+if (Test-Path -Path $configPath) {
+    try {
+        $configObj = Get-Content -Path $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        $configObj = $null
+    }
+}
+
+$configuredStateDir = "state"
+if (
+    $configObj -and
+    $configObj.PSObject.Properties.Name -contains "state_dir" -and
+    -not [string]::IsNullOrWhiteSpace([string]$configObj.state_dir)
+) {
+    $configuredStateDir = [string]$configObj.state_dir
+}
+$stateDir = if ([System.IO.Path]::IsPathRooted($configuredStateDir)) {
+    $configuredStateDir
+} else {
+    Join-Path $resolvedProjectRoot $configuredStateDir
+}
+
+$lockFileName = ".stories_downloader.lock"
+if (
+    $configObj -and
+    $configObj.PSObject.Properties.Name -contains "operational" -and
+    $configObj.operational -and
+    $configObj.operational.PSObject.Properties.Name -contains "lock_file" -and
+    -not [string]::IsNullOrWhiteSpace([string]$configObj.operational.lock_file)
+) {
+    $lockFileName = [string]$configObj.operational.lock_file
+}
+
+$jobStatePath = Join-Path $stateDir "stories_job_state.json"
+$mainLockPath = if ([System.IO.Path]::IsPathRooted($lockFileName)) {
+    $lockFileName
+} else {
+    Join-Path $stateDir $lockFileName
+}
+
+New-Item -ItemType Directory -Path $jobLogDir -Force | Out-Null
+New-Item -ItemType Directory -Path $runLogDir -Force | Out-Null
+New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+
+function Write-JobLog {
+    param(
+        [string]$Message,
+        [ValidateSet("INFO", "WARN", "ERROR")]
+        [string]$Level = "INFO"
+    )
+    $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    $line = "$ts [$Level] $Message"
+    Add-Content -Path $jobLogPath -Value $line -Encoding UTF8
+    Write-Output $line
+}
+
+function Read-JsonFile {
+    param([string]$Path)
+    if (-not (Test-Path -Path $Path)) {
+        return $null
+    }
+    try {
+        return Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-JobLog "Falha ao ler JSON em '$Path': $($_.Exception.Message)" "WARN"
+        return $null
+    }
+}
+
+function Write-JsonFile {
+    param(
+        [string]$Path,
+        [object]$Data
+    )
+    $tmpPath = "$Path.tmp"
+    $json = $Data | ConvertTo-Json -Depth 8
+    Set-Content -Path $tmpPath -Value $json -Encoding UTF8
+    Move-Item -Path $tmpPath -Destination $Path -Force
+}
+
+function Clear-OrphanLock {
+    param([string]$LockPath)
+    if (-not (Test-Path -Path $LockPath)) {
+        return
+    }
+
+    $pidFromLock = $null
+    try {
+        $content = Get-Content -Path $LockPath -Raw -Encoding UTF8
+        $lockObj = $content | ConvertFrom-Json
+        if ($lockObj -and $lockObj.PSObject.Properties.Name -contains "pid") {
+            $pidFromLock = [int]$lockObj.pid
+        }
+    } catch {
+        Write-JobLog "Lock existente com JSON invalido: '$LockPath'. Tentando limpeza." "WARN"
+    }
+
+    if ($pidFromLock) {
+        $proc = Get-Process -Id $pidFromLock -ErrorAction SilentlyContinue
+        if ($proc) {
+            Write-JobLog "Lock ativo detectado (pid=$pidFromLock). Outro processo ainda esta em execucao." "WARN"
+            return
+        }
+    }
+
+    try {
+        Remove-Item -Path $LockPath -Force
+        Write-JobLog "Lock orfao removido: '$LockPath'." "WARN"
+    } catch {
+        Write-JobLog "Falha ao remover lock orfao '$LockPath': $($_.Exception.Message)" "WARN"
+    }
+}
+
+function Send-TelegramAlert {
+    param([string]$Message)
+    $token = $env:TELEGRAM_BOT_TOKEN
+    $chatId = $env:TELEGRAM_CHAT_ID
+    if ([string]::IsNullOrWhiteSpace($token) -or [string]::IsNullOrWhiteSpace($chatId)) {
+        return $false
+    }
+    try {
+        $uri = "https://api.telegram.org/bot$token/sendMessage"
+        Invoke-RestMethod -Method Post -Uri $uri -Body @{ chat_id = $chatId; text = $Message } -TimeoutSec 20 | Out-Null
+        Write-JobLog "Alerta enviado via Telegram."
+        return $true
+    } catch {
+        Write-JobLog "Falha ao enviar alerta Telegram: $($_.Exception.Message)" "WARN"
+        return $false
+    }
+}
+
+function Send-SmtpAlert {
+    param(
+        [string]$Subject,
+        [string]$Body
+    )
+
+    $smtpHost = $env:SMTP_HOST
+    $smtpFrom = $env:SMTP_FROM
+    $smtpTo = $env:SMTP_TO
+    if ([string]::IsNullOrWhiteSpace($smtpHost) -or [string]::IsNullOrWhiteSpace($smtpFrom) -or [string]::IsNullOrWhiteSpace($smtpTo)) {
+        return $false
+    }
+
+    $smtpPort = if ([string]::IsNullOrWhiteSpace($env:SMTP_PORT)) { 587 } else { [int]$env:SMTP_PORT }
+    $smtpUseSsl = if ([string]::IsNullOrWhiteSpace($env:SMTP_USE_SSL)) { $true } else { @("1", "true", "yes", "on") -contains $env:SMTP_USE_SSL.ToLowerInvariant() }
+    $toList = $smtpTo.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($env:SMTP_USER) -and -not [string]::IsNullOrWhiteSpace($env:SMTP_PASS)) {
+            $securePass = ConvertTo-SecureString $env:SMTP_PASS -AsPlainText -Force
+            $credential = New-Object System.Management.Automation.PSCredential ($env:SMTP_USER, $securePass)
+            Send-MailMessage -SmtpServer $smtpHost -Port $smtpPort -UseSsl:$smtpUseSsl -Credential $credential -From $smtpFrom -To $toList -Subject $Subject -Body $Body -ErrorAction Stop
+        } else {
+            Send-MailMessage -SmtpServer $smtpHost -Port $smtpPort -UseSsl:$smtpUseSsl -From $smtpFrom -To $toList -Subject $Subject -Body $Body -ErrorAction Stop
+        }
+        Write-JobLog "Alerta enviado via SMTP."
+        return $true
+    } catch {
+        Write-JobLog "Falha ao enviar alerta SMTP: $($_.Exception.Message)" "WARN"
+        return $false
+    }
+}
+
+function Send-Alert {
+    param(
+        [string]$Reason,
+        [string]$Details
+    )
+    $timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    $hostName = $env:COMPUTERNAME
+    $subject = "[stories-job] $Reason"
+    $body = @(
+        "Reason: $Reason"
+        "When: $timestamp"
+        "Host: $hostName"
+        "Details: $Details"
+        "Project: $resolvedProjectRoot"
+    ) -join [Environment]::NewLine
+
+    $sent = $false
+    if (Send-TelegramAlert -Message $body) {
+        $sent = $true
+    }
+    if (Send-SmtpAlert -Subject $subject -Body $body) {
+        $sent = $true
+    }
+    if (-not $sent) {
+        Write-JobLog "Alerta NAO enviado (nenhum canal configurado): $Reason | $Details" "WARN"
+    }
+}
+
+function Get-LatestStoriesReportFile {
+    param([hashtable]$KnownReports)
+    $reports = Get-ChildItem -Path $runLogDir -Filter "stories_run_*.json" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending
+    if (-not $reports) {
+        return $null
+    }
+
+    $newReport = $reports | Where-Object { -not $KnownReports.ContainsKey($_.Name) } | Select-Object -First 1
+    if ($newReport) {
+        return $newReport
+    }
+    return $reports[0]
+}
+
+if ($MaxAttempts -lt 1) {
+    throw "MaxAttempts deve ser >= 1."
+}
+
+$knownReports = @{}
+Get-ChildItem -Path $runLogDir -Filter "stories_run_*.json" -File -ErrorAction SilentlyContinue | ForEach-Object {
+    $knownReports[$_.Name] = $true
+}
+
+Write-JobLog "Job iniciado. python='$PythonExe' max_attempts=$MaxAttempts backoff='$($BackoffSeconds -join ",")' threshold_zero=$ZeroExtractedConsecutiveAlertThreshold"
+Clear-OrphanLock -LockPath $mainLockPath
+
+$finalExitCode = 1
+$attemptSucceeded = $false
+
+for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    Write-JobLog "Tentativa $attempt/$MaxAttempts iniciada."
+    try {
+        $stdoutFile = Join-Path $stateDir ("stories_job_stdout_{0}_{1}.log" -f $PID, $attempt)
+        $stderrFile = Join-Path $stateDir ("stories_job_stderr_{0}_{1}.log" -f $PID, $attempt)
+        if (Test-Path $stdoutFile) { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $stderrFile) { Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue }
+
+        $process = Start-Process `
+            -FilePath $PythonExe `
+            -ArgumentList "instagram_downloader.py" `
+            -WorkingDirectory $resolvedProjectRoot `
+            -NoNewWindow `
+            -Wait `
+            -PassThru `
+            -RedirectStandardOutput $stdoutFile `
+            -RedirectStandardError $stderrFile
+
+        $finalExitCode = $process.ExitCode
+
+        if (Test-Path $stdoutFile) {
+            Get-Content -Path $stdoutFile -Encoding UTF8 | ForEach-Object {
+                Write-JobLog ("PYTHON> {0}" -f $_)
+            }
+            Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue
+        }
+
+        if (Test-Path $stderrFile) {
+            Get-Content -Path $stderrFile -Encoding UTF8 | ForEach-Object {
+                Write-JobLog ("PYTHON> {0}" -f $_)
+            }
+            Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        $finalExitCode = 9001
+        Write-JobLog "Erro ao executar python: $($_.Exception.Message)" "ERROR"
+    }
+
+    if ($finalExitCode -eq 0) {
+        $attemptSucceeded = $true
+        Write-JobLog "Tentativa $attempt concluida com sucesso."
+        break
+    }
+
+    Write-JobLog "Tentativa $attempt falhou com exit code $finalExitCode." "WARN"
+    if ($attempt -lt $MaxAttempts) {
+        $backoffIndex = [Math]::Min($attempt - 1, [Math]::Max($BackoffSeconds.Count - 1, 0))
+        $waitSeconds = if ($BackoffSeconds.Count -gt 0) { [int]$BackoffSeconds[$backoffIndex] } else { 30 }
+        Write-JobLog "Aguardando $waitSeconds segundos para retry."
+        Start-Sleep -Seconds $waitSeconds
+    }
+}
+
+if (-not $attemptSucceeded) {
+    $detail = "Falha apos $MaxAttempts tentativa(s). Exit code final: $finalExitCode."
+    Write-JobLog $detail "ERROR"
+    Send-Alert -Reason "FALHA_EXECUCAO" -Details $detail
+    exit $finalExitCode
+}
+
+$reportFile = Get-LatestStoriesReportFile -KnownReports $knownReports
+if (-not $reportFile) {
+    $detail = "Execucao python retornou sucesso, mas nenhum stories_run_*.json foi encontrado."
+    Write-JobLog $detail "ERROR"
+    Send-Alert -Reason "RELATORIO_AUSENTE" -Details $detail
+    exit 3
+}
+
+$reportObj = Read-JsonFile -Path $reportFile.FullName
+if (-not $reportObj) {
+    $detail = "Falha ao ler relatorio: $($reportFile.FullName)"
+    Write-JobLog $detail "ERROR"
+    Send-Alert -Reason "RELATORIO_INVALIDO" -Details $detail
+    exit 4
+}
+
+$extracted = 0
+$downloaded = 0
+$failedDownloads = 0
+if ($reportObj.PSObject.Properties.Name -contains "totals" -and $reportObj.totals) {
+    if ($reportObj.totals.PSObject.Properties.Name -contains "extracted") {
+        $extracted = [int]$reportObj.totals.extracted
+    }
+    if ($reportObj.totals.PSObject.Properties.Name -contains "downloaded") {
+        $downloaded = [int]$reportObj.totals.downloaded
+    }
+    if ($reportObj.totals.PSObject.Properties.Name -contains "failed_downloads") {
+        $failedDownloads = [int]$reportObj.totals.failed_downloads
+    }
+}
+
+Write-JobLog "Resumo relatorio: file='$($reportFile.Name)' extracted=$extracted downloaded=$downloaded failed_downloads=$failedDownloads"
+
+if ($failedDownloads -gt 0) {
+    $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
+    Send-Alert -Reason "DOWNLOADS_COM_FALHA" -Details $detail
+}
+
+$jobState = Read-JsonFile -Path $jobStatePath
+$previousStreak = 0
+if ($jobState -and $jobState.PSObject.Properties.Name -contains "zero_extracted_streak") {
+    $previousStreak = [int]$jobState.zero_extracted_streak
+}
+
+$currentStreak = if ($extracted -eq 0) { $previousStreak + 1 } else { 0 }
+$newState = [ordered]@{
+    zero_extracted_streak = $currentStreak
+    last_report_file = $reportFile.Name
+    last_run_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+    last_exit_code = 0
+    last_extracted = $extracted
+    last_downloaded = $downloaded
+    last_failed_downloads = $failedDownloads
+}
+Write-JsonFile -Path $jobStatePath -Data $newState
+
+if ($ZeroExtractedConsecutiveAlertThreshold -gt 0 -and $currentStreak -eq $ZeroExtractedConsecutiveAlertThreshold) {
+    $detail = "Streak de extracted=0 atingiu $currentStreak execucoes consecutivas."
+    Send-Alert -Reason "ZERO_EXTRACTED_CONSECUTIVO" -Details $detail
+}
+
+Write-JobLog "Job finalizado com sucesso."
+exit 0
