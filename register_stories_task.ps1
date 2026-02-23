@@ -1,6 +1,10 @@
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),
+    [ValidateSet("TwiceDaily", "Hourly")]
+    [string]$Schedule = "TwiceDaily",
+    [string[]]$AtTimes = @("10:00", "22:00"),
+    [int]$HourlyIntervalHours = 1,
     [switch]$WakeToRun,
     [switch]$Force
 )
@@ -16,6 +20,26 @@ if (-not (Test-Path -Path $WrapperPath)) {
     throw "Wrapper nao encontrado: $WrapperPath"
 }
 
+function New-DailyTriggerFromTimeString {
+    param([string]$TimeString)
+    if ([string]::IsNullOrWhiteSpace($TimeString)) {
+        throw "Horario invalido: vazio."
+    }
+    if ($TimeString -notmatch "^\d{1,2}:\d{2}$") {
+        throw "Horario invalido: '$TimeString' (use HH:mm)."
+    }
+
+    $parts = $TimeString.Split(":")
+    $hour = [int]$parts[0]
+    $minute = [int]$parts[1]
+    if ($hour -lt 0 -or $hour -gt 23 -or $minute -lt 0 -or $minute -gt 59) {
+        throw "Horario fora de faixa: '$TimeString'."
+    }
+
+    $at = (Get-Date).Date.AddHours($hour).AddMinutes($minute)
+    return New-ScheduledTaskTrigger -Daily -At $at
+}
+
 $resolvedWrapperPath = (Resolve-Path -Path $WrapperPath).Path
 $powerShellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) {
     (Get-Command pwsh).Source
@@ -25,10 +49,39 @@ $powerShellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) {
 
 $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$resolvedWrapperPath`""
 $action = New-ScheduledTaskAction -Execute $powerShellExe -Argument $arguments
-$triggers = @(
-    (New-ScheduledTaskTrigger -Daily -At "10:00"),
-    (New-ScheduledTaskTrigger -Daily -At "22:00")
-)
+
+$triggers = @()
+$triggerSummary = ""
+$taskDescription = ""
+
+if ($Schedule -eq "TwiceDaily") {
+    $uniqueTimes = $AtTimes | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique
+    if (-not $uniqueTimes -or $uniqueTimes.Count -lt 1) {
+        throw "AtTimes precisa ter pelo menos um horario quando Schedule=TwiceDaily."
+    }
+
+    foreach ($time in $uniqueTimes) {
+        $triggers += New-DailyTriggerFromTimeString -TimeString $time
+    }
+    $triggerSummary = ($uniqueTimes -join ", ")
+    $taskDescription = "Stories downloader diario em $triggerSummary com retry/backoff/alerta."
+}
+else {
+    if ($HourlyIntervalHours -lt 1 -or $HourlyIntervalHours -gt 23) {
+        throw "HourlyIntervalHours deve estar entre 1 e 23."
+    }
+
+    $hour = 0
+    while ($hour -lt 24) {
+        $time = "{0:00}:00" -f $hour
+        $triggers += New-DailyTriggerFromTimeString -TimeString $time
+        $hour += $HourlyIntervalHours
+    }
+
+    $triggerSummary = "a cada $HourlyIntervalHours hora(s)"
+    $taskDescription = "Stories downloader $triggerSummary com retry/backoff/alerta."
+}
+
 $settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew `
     -StartWhenAvailable `
@@ -53,7 +106,7 @@ if ($existing) {
 
 Register-ScheduledTask `
     -TaskName $TaskName `
-    -Description "Stories downloader 2x por dia (10:00 e 22:00) com retry/backoff/alerta." `
+    -Description $taskDescription `
     -Action $action `
     -Trigger $triggers `
     -Settings $settings `
@@ -65,7 +118,8 @@ $taskInfo = Get-ScheduledTaskInfo -TaskName $TaskName
 Write-Output "Task registrada com sucesso:"
 Write-Output "  Name: $($task.TaskName)"
 Write-Output "  Wrapper: $resolvedWrapperPath"
-Write-Output "  Triggers: 10:00 e 22:00 (diario)"
+Write-Output "  Schedule: $Schedule"
+Write-Output "  Triggers: $triggerSummary (diario)"
 Write-Output "  LastRunTime: $($taskInfo.LastRunTime)"
 Write-Output "  NextRunTime: $($taskInfo.NextRunTime)"
 Write-Output "Para remover: Unregister-ScheduledTask -TaskName `"$TaskName`" -Confirm:`$false"

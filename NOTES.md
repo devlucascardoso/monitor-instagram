@@ -29,7 +29,7 @@
 ## Proximos Passos Naturais
 1. Hardening de operacao diaria:
    - Executar via wrapper `run_stories_job.ps1` com retry/backoff (3 tentativas: 30s/90s).
-   - Agendar no Windows com `register_stories_task.ps1` em 2 horarios fixos: 10:00 e 22:00.
+   - Agendar no Windows com `register_stories_task.ps1` (2 horarios fixos ou modo horario).
    - Alertas operacionais: falha de execucao (exit code != 0), `failed_downloads > 0`, e streak de `extracted = 0`.
 2. Observabilidade:
    - Consolidar metricas por dia/perfil/provedor.
@@ -42,14 +42,16 @@
    - Manter `legacy_non_story.py` fora do caminho principal ate nova fase.
 
 ## Critério de Pronto da Missao Atual
-- Considerar a missao validada quando houver 7 dias corridos com 2 execucoes por dia (10:00 e 22:00), totalizando 14 runs esperados, sem falha silenciosa e sem duplicacao de stories ja vistos.
+- Considerar a missao validada quando houver 7 dias corridos sem falha silenciosa e sem duplicacao de stories ja vistos, respeitando o agendamento ativo no Task Scheduler.
 
 ## Operacao (Windows)
 - Setup de config local:
   - `Copy-Item .\config.example.json .\config.json` (edite os perfis localmente)
 - Execucao manual do wrapper:
   - `powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1`
-- Registro da task (10:00 e 22:00):
+- Registro da task (modo horario, 1h):
+  - `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force`
+- Registro da task (2x ao dia, exemplo):
   - `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force`
 - Variaveis de alerta (opcional):
   - Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
@@ -62,7 +64,7 @@
   - Leitura do relatorio `stories_run_*.json` para regras de alerta.
   - Estado de streak em `state/stories_job_state.json`.
 - Script `register_stories_task.ps1` criado para agendar:
-  - Task `MonitorInstagramStories` com triggers diarios em 10:00 e 22:00.
+  - Task `MonitorInstagramStories` com suporte a triggers diarios fixos ou modo horario.
   - Configuracao para ignorar instancia concorrente e opcao de wake.
 - Reforco de dedupe no runtime `stories`:
   - Fingerprint prioriza `pk` da story (quando disponivel) e URL canonica.
