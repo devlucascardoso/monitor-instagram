@@ -70,3 +70,14 @@
   - Fingerprint prioriza `pk` da story (quando disponivel) e URL canonica.
   - Compatibilidade com fingerprint legado para nao quebrar `seen` existente.
   - Dedupe cross-provider (`instasaved` + `anonyig`) reduz duplicacao no mesmo run.
+
+## Modularizacao (2026-02-23)
+- Runtime dividido em modulos para manutencao mais segura:
+  - `config_runtime.py` (config e validacao)
+  - `state_store.py` (estado `seen` + lock)
+  - `download.py` (download e extensao de arquivo)
+  - `reporting.py` (logger, stats, relatorio)
+  - `extractors/common.py` (normalizacao/fingerprint/dedupe)
+  - `extractors/instasaved.py` e `extractors/anonyig.py` (provedores)
+  - `main.py` (orquestracao da execucao)
+- `instagram_downloader.py` mantido como facade de compatibilidade (`main()` + wrappers legados).
