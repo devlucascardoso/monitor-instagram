@@ -163,6 +163,17 @@
   - `register_stories_task.ps1`
   - `observability.ps1`
 
+## PR3 - CI/Testes Cross-Platform (2026-02-24)
+- Workflow CI atualizado para matriz de sistema operacional:
+  - `ubuntu-latest`
+  - `windows-latest`
+- `tests/test_observability_integration.py` ficou resiliente por ambiente:
+  - detecta automaticamente `powershell` ou `pwsh`;
+  - aplica `skip` quando PowerShell nao estiver disponivel.
+- Stub de Python fake no teste agora e cross-platform:
+  - `.cmd` no Windows;
+  - `.sh` (executavel) em ambientes POSIX.
+
 ## Classificacao de Status (2026-02-24)
 - Objetivo: remover ambiguidade de `extraidos=0` sem usar precheck externo.
 - `main.py` agora classifica status por provider:

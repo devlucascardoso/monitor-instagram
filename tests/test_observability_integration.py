@@ -5,14 +5,22 @@ import subprocess
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "stories_runs"
 
 
 def _write_fake_python(project_dir: Path) -> Path:
-    fake_python = project_dir / "fake_python.cmd"
-    fake_python.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+    if os.name == "nt":
+        fake_python = project_dir / "fake_python.cmd"
+        fake_python.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+        return fake_python
+
+    fake_python = project_dir / "fake_python.sh"
+    fake_python.write_text("#!/usr/bin/env sh\nexit 0\n", encoding="utf-8")
+    fake_python.chmod(0o755)
     return fake_python
 
 
@@ -78,8 +86,12 @@ def _write_report(project_dir: Path, fixture_name: str, day: date, time_hhmmss: 
 
 
 def _run_wrapper(project_dir: Path, fake_python: Path) -> subprocess.CompletedProcess[str]:
+    shell_exe = shutil.which("powershell") or shutil.which("pwsh")
+    if not shell_exe:
+        pytest.skip("PowerShell nao disponivel no ambiente de teste.")
+
     cmd = [
-        "powershell",
+        shell_exe,
         "-NoProfile",
         "-ExecutionPolicy",
         "Bypass",
