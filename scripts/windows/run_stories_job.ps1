@@ -336,7 +336,7 @@ function Send-Heartbeat {
     }
 
     try {
-        Invoke-WebRequest -Method Get -Uri $targetUrl -TimeoutSec 20 | Out-Null
+        Invoke-WebRequest -Method Get -Uri $targetUrl -TimeoutSec 20 -UseBasicParsing | Out-Null
         Write-JobLog "Heartbeat '$Event' enviado (exit_code=$ExitCode)."
     } catch {
         Write-JobLog "Falha ao enviar heartbeat '$Event' para '$targetUrl': $($_.Exception.Message)" "WARN"
