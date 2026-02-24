@@ -91,6 +91,13 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
             },
         },
     )
+    cfg.setdefault(
+        "alerts",
+        {
+            "language": "pt-BR",
+            "include_debug": False,
+        },
+    )
 
     cfg["categories"] = normalize_categories(cfg["categories"])
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
@@ -112,6 +119,11 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
         raise ValueError("observability deve ser um objeto (dict) no config.json")
     cfg["observability"].setdefault("daily_summary", {})
     cfg["observability"].setdefault("daily_digest", {})
+
+    if not isinstance(cfg.get("alerts"), dict):
+        raise ValueError("alerts deve ser um objeto (dict) no config.json")
+    cfg["alerts"].setdefault("language", "pt-BR")
+    cfg["alerts"].setdefault("include_debug", False)
 
     return cfg
 

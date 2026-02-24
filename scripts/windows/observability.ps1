@@ -345,19 +345,107 @@ function Write-DailySummaryArtifacts {
 function Format-DailyDigestMessage {
     param([object]$Summary)
 
+    $language = "pt-BR"
+    if (Get-Command Normalize-AlertLanguage -ErrorAction SilentlyContinue) {
+        try {
+            $configuredLanguage = Get-Variable -Name alertsLanguage -ValueOnly -ErrorAction Stop
+            $language = Normalize-AlertLanguage -Value $configuredLanguage -Default "pt-BR"
+        } catch {
+            $language = "pt-BR"
+        }
+    }
+
     $dayKey = [string](Get-ObjectPropertyValue -Object $Summary -Name "date")
     $runsObj = Get-ObjectPropertyValue -Object $Summary -Name "runs"
     $totalsObj = Get-ObjectPropertyValue -Object $Summary -Name "totals"
     $profiles = Get-ObjectPropertyValue -Object $Summary -Name "profiles" -Default @()
 
+    $runsCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $runsObj -Name "count") -Default 0
+    $totalExtracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "extracted") -Default 0
+    $totalDownloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "downloaded") -Default 0
+    $totalSkipped = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "skipped_seen") -Default 0
+    $totalFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "failed_downloads") -Default 0
+
+    $profilesWithAlert = 0
+    foreach ($profile in $profiles) {
+        $profileFailures = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
+        if ($profileFailures -gt 0) {
+            $profilesWithAlert += 1
+        }
+    }
+
+    $statusLabel = ""
+    $actionLine = ""
+    $digestEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x1F4CA -Fallback ""
+    } else {
+        ""
+    }
+    $digestTitlePrefix = if ([string]::IsNullOrWhiteSpace($digestEmoji)) {
+        "[stories-job]"
+    } else {
+        "$digestEmoji [stories-job]"
+    }
+    if ($language -eq "en-US") {
+        if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
+            $statusLabel = "attention"
+            $actionLine = "Action: review failed runs in runs/logs and rerun if needed."
+        } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
+            $statusLabel = "no activity"
+            $actionLine = "Action: verify profile/provider health if this is unexpected."
+        } else {
+            $statusLabel = "ok"
+        }
+    } else {
+        if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
+            $statusLabel = "atencao"
+            $actionLine = "Acao: revisar runs com falha em runs/logs e reexecutar se necessario."
+        } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
+            $statusLabel = "sem atividade"
+            $actionLine = "Acao: validar saude de perfil/provider se isso for inesperado."
+        } else {
+            $statusLabel = "ok"
+        }
+    }
+
     $lines = @()
-    $lines += "[stories-job] resumo diario $dayKey"
-    $lines += "runs=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $runsObj -Name 'count') -Default 0) extracted=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name 'extracted') -Default 0) downloaded=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name 'downloaded') -Default 0) skipped=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name 'skipped_seen') -Default 0) failed=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name 'failed_downloads') -Default 0)"
-    $lines += "por perfil:"
+    if ($language -eq "en-US") {
+        $lines += "$digestTitlePrefix Daily Summary ($dayKey)"
+        $lines += "Runs: $runsCount | Extracted: $totalExtracted | Downloaded: $totalDownloaded | Skipped: $totalSkipped | Failed: $totalFailed"
+        $lines += "Profiles with alerts: $profilesWithAlert"
+        $lines += "Status: $statusLabel"
+        if (-not [string]::IsNullOrWhiteSpace($actionLine)) {
+            $lines += $actionLine
+        }
+        $lines += "Per profile:"
+    } else {
+        $lines += "$digestTitlePrefix Resumo Diario ($dayKey)"
+        $lines += "Runs: $runsCount | Extraidos: $totalExtracted | Novos: $totalDownloaded | Pulados: $totalSkipped | Falhas: $totalFailed"
+        $lines += "Perfis com alerta: $profilesWithAlert"
+        $lines += "Status: $statusLabel"
+        if (-not [string]::IsNullOrWhiteSpace($actionLine)) {
+            $lines += $actionLine
+        }
+        $lines += "Por perfil:"
+    }
+
     foreach ($profile in $profiles) {
         $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username")
-        $lines += "- ${username}: ext=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name 'extracted') -Default 0) new=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name 'downloaded') -Default 0) skip=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name 'skipped_seen') -Default 0) fail=$(ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name 'failed_downloads') -Default 0)"
+        $profileExtracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "extracted") -Default 0
+        $profileDownloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "downloaded") -Default 0
+        $profileSkipped = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "skipped_seen") -Default 0
+        $profileFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
+        $lines += "- ${username}: ext=$profileExtracted new=$profileDownloaded skip=$profileSkipped fail=$profileFailed"
     }
+
+    if ($profiles.Count -eq 0) {
+        if ($language -eq "en-US") {
+            $lines += "- no profiles in this summary"
+        } else {
+            $lines += "- nenhum perfil no resumo"
+        }
+    }
+
     return ($lines -join [Environment]::NewLine)
 }
 
@@ -436,7 +524,11 @@ function Send-DailyDigestIfDue {
     }
 
     $body = Format-DailyDigestMessage -Summary $summary
-    $subject = "[stories-job] resumo diario $todayKey"
+    $subject = if (Get-Command Get-DailyDigestSubjectLine -ErrorAction SilentlyContinue) {
+        Get-DailyDigestSubjectLine -DayKey $todayKey
+    } else {
+        "[stories-job] resumo diario $todayKey"
+    }
 
     $sent = $false
     if ($dailyDigestChannels -contains "telegram") {

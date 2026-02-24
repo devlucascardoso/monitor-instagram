@@ -42,6 +42,10 @@ Copy-Item .\config.example.json .\config.json
 ```
 
 Edite `config.json` com os perfis monitorados.
+Campos uteis para alertas:
+
+- `alerts.language`: `pt-BR` (default) ou `en-US`
+- `alerts.include_debug`: adiciona `reason/severity` na mensagem quando `true`
 
 2. Variaveis opcionais (`.env`):
 
@@ -136,13 +140,30 @@ Inclui:
 
 ## Alertas operacionais (wrapper)
 
-`run_stories_job.ps1` alerta quando:
+`run_stories_job.ps1` agrega alertas por execucao e envia uma mensagem unica (Telegram/SMTP).
+As chaves internas continuam em ingles (`reason`, `profile_status`), mas a mensagem final respeita `alerts.language`.
+
+Eventos monitorados:
 
 - Falha de execucao (`exit code != 0`) -> `FALHA_EXECUCAO`
 - Relatorio ausente/invalido -> `RELATORIO_AUSENTE` / `RELATORIO_INVALIDO`
 - `failed_downloads > 0` -> `DOWNLOADS_COM_FALHA`
 - Status critico por perfil (`not_found_confirmed` ou `provider_issue`) -> `PROFILE_STATUS_CRITICO`
 - Streak de `extracted=0` atingiu limite -> `ZERO_EXTRACTED_CONSECUTIVO`
+
+Severidade e estilo:
+
+- `critical` -> `❌` (titulo)
+- `warning` -> `⚠️` (titulo)
+- `info` -> `✅` (titulo)
+- Digest diario -> `📊` (titulo)
+
+Template de alerta:
+
+- Titulo com severidade
+- `Impacto`
+- `Acao`
+- `Detalhe`
 
 ## Troubleshooting rapido
 

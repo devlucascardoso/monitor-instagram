@@ -202,6 +202,26 @@
 - Estado do job (`state/stories_job_state.json`) passou a persistir:
   - `last_profile_status_counts`.
 
+## P0 Alerting UX (2026-02-24)
+- Wrapper migrou de alerta por evento para alerta agregado por run:
+  - 1 mensagem por execucao com todos os eventos relevantes.
+- Mensagem padronizada por severidade:
+  - `critical` -> `❌`
+  - `warning` -> `⚠️`
+  - `info` -> `✅`
+- Digest diario padronizado:
+  - titulo com `📊`.
+- Template orientado a acao por evento:
+  - `Impacto`
+  - `Acao`
+  - `Detalhe`
+- i18n simples aplicado:
+  - `config.alerts.language = pt-BR | en-US` (default `pt-BR`)
+  - `config.alerts.include_debug = true|false` (anexa `reason/severity` para debug).
+- Padrao de linguagem:
+  - chaves internas e status tecnicos continuam em ingles.
+  - mensagem final para usuario respeita idioma configurado.
+
 ## Cobertura de Testes Adicional (2026-02-24)
 - `tests/test_profile_status_classification.py`:
   - valida mapeamento de erro -> status por provider;

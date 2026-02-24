@@ -110,6 +110,27 @@ function Normalize-StringArray {
     return $items
 }
 
+function Normalize-AlertLanguage {
+    param(
+        [object]$Value,
+        [string]$Default = "pt-BR"
+    )
+
+    $raw = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return $Default
+    }
+
+    $normalized = $raw.Trim().ToLowerInvariant()
+    switch ($normalized) {
+        "pt" { return "pt-BR" }
+        "pt-br" { return "pt-BR" }
+        "en" { return "en-US" }
+        "en-us" { return "en-US" }
+        default { return $Default }
+    }
+}
+
 $resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
 $jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
 $runLogDir = Join-Path $resolvedProjectRoot "runs\logs"
@@ -187,6 +208,12 @@ if ($dailyDigestChannels.Count -eq 0) {
     $dailyDigestChannels = @("telegram", "smtp")
 }
 $dailyDigestStatePath = Join-Path $stateDir "stories_daily_digest_state.json"
+
+$alertsCfg = Get-ObjectPropertyValue -Object $configObj -Name "alerts"
+$alertsLanguage = Normalize-AlertLanguage -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "language" -Default "pt-BR")
+$alertsIncludeDebug = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "include_debug") -Default $false
+$script:runAlertEvents = @()
+$script:alertsAlreadySent = $false
 
 New-Item -ItemType Directory -Path $jobLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $runLogDir -Force | Out-Null
@@ -351,7 +378,7 @@ function Read-JsonFile {
     try {
         return Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
-        Write-JobLog "Falha ao ler JSON em '$Path': $($_.Exception.Message)" "WARN"
+        Write-JobLog "Falha ao ler JSON em '$Path': $($_.Exception.Message)" "WARN" | Out-Null
         return $null
     }
 }
@@ -451,21 +478,378 @@ function Send-SmtpAlert {
     }
 }
 
-function Send-Alert {
+function Get-SeverityRank {
+    param([string]$Severity)
+
+    $normalized = [string]$Severity
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        return 0
+    }
+    $normalized = $normalized.Trim().ToLowerInvariant()
+
+    switch ($normalized) {
+        "critical" { return 3 }
+        "warning" { return 2 }
+        "info" { return 1 }
+        default { return 0 }
+    }
+}
+
+function Get-UnicodeSymbol {
+    param(
+        [int]$CodePoint,
+        [string]$Fallback = ""
+    )
+
+    try {
+        return [char]::ConvertFromUtf32($CodePoint)
+    } catch {
+        return $Fallback
+    }
+}
+
+function Get-SeverityEmoji {
+    param([string]$Severity)
+
+    $normalized = [string]$Severity
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        return (Get-UnicodeSymbol -CodePoint 0x26A0 -Fallback "!")
+    }
+    $normalized = $normalized.Trim().ToLowerInvariant()
+
+    switch ($normalized) {
+        "critical" { return (Get-UnicodeSymbol -CodePoint 0x274C -Fallback "X") }
+        "warning" { return (Get-UnicodeSymbol -CodePoint 0x26A0 -Fallback "!") }
+        "info" { return (Get-UnicodeSymbol -CodePoint 0x2705 -Fallback "OK") }
+        default { return (Get-UnicodeSymbol -CodePoint 0x26A0 -Fallback "!") }
+    }
+}
+
+function Get-SeverityLabel {
+    param(
+        [string]$Severity,
+        [string]$Language = "pt-BR"
+    )
+
+    $lang = Normalize-AlertLanguage -Value $Language -Default "pt-BR"
+    $normalized = [string]$Severity
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        $normalized = "warning"
+    }
+    $normalized = $normalized.Trim().ToLowerInvariant()
+
+    if ($lang -eq "en-US") {
+        switch ($normalized) {
+            "critical" { return "critical" }
+            "warning" { return "warning" }
+            "info" { return "info" }
+            default { return "warning" }
+        }
+    }
+
+    switch ($normalized) {
+        "critical" { return "critico" }
+        "warning" { return "atencao" }
+        "info" { return "informativo" }
+        default { return "atencao" }
+    }
+}
+
+function Get-AlertDefinition {
+    param(
+        [string]$Reason,
+        [string]$Language = "pt-BR"
+    )
+
+    $normalizedReason = [string]$Reason
+    if ([string]::IsNullOrWhiteSpace($normalizedReason)) {
+        $normalizedReason = "UNKNOWN"
+    }
+    $normalizedReason = $normalizedReason.Trim().ToUpperInvariant()
+
+    $lang = Normalize-AlertLanguage -Value $Language -Default "pt-BR"
+    if ($lang -eq "en-US") {
+        switch ($normalizedReason) {
+            "FALHA_EXECUCAO" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "critical"
+                    title = "Execution failure"
+                    impact = "Current job did not complete."
+                    action = "Check Python/Task Scheduler and rerun the job."
+                }
+            }
+            "RELATORIO_AUSENTE" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "critical"
+                    title = "Missing run report"
+                    impact = "Execution finished without stories_run report."
+                    action = "Check write permissions in runs/logs and wrapper logs."
+                }
+            }
+            "RELATORIO_INVALIDO" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "critical"
+                    title = "Invalid run report"
+                    impact = "Run report could not be parsed."
+                    action = "Inspect report JSON and rerun the job."
+                }
+            }
+            "DOWNLOADS_COM_FALHA" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "warning"
+                    title = "Download failures detected"
+                    impact = "Some media may not have been saved."
+                    action = "Review failed_downloads and run a manual retry if needed."
+                }
+            }
+            "PROFILE_STATUS_CRITICO" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "warning"
+                    title = "Critical profile status"
+                    impact = "At least one profile has unreliable extraction status."
+                    action = "Check profile_status/provider_statuses and validate username/providers."
+                }
+            }
+            "ZERO_EXTRACTED_CONSECUTIVO" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "warning"
+                    title = "Consecutive zero extraction streak"
+                    impact = "Repeated zero-extracted runs increase story loss risk."
+                    action = "Validate provider health/connectivity and review threshold."
+                }
+            }
+            default {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "warning"
+                    title = "Operational alert"
+                    impact = "Run has an operational anomaly."
+                    action = "Review wrapper logs and run report."
+                }
+            }
+        }
+    }
+
+    switch ($normalizedReason) {
+        "FALHA_EXECUCAO" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "critical"
+                title = "Falha de execucao"
+                impact = "A execucao atual nao foi concluida."
+                action = "Verifique Python/Task Scheduler e rode o job novamente."
+            }
+        }
+        "RELATORIO_AUSENTE" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "critical"
+                title = "Relatorio ausente"
+                impact = "A execucao terminou sem arquivo stories_run."
+                action = "Verifique permissao de escrita em runs/logs e o log do wrapper."
+            }
+        }
+        "RELATORIO_INVALIDO" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "critical"
+                title = "Relatorio invalido"
+                impact = "O JSON da run nao pode ser lido."
+                action = "Inspecione o arquivo JSON e execute o job novamente."
+            }
+        }
+        "DOWNLOADS_COM_FALHA" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "warning"
+                title = "Downloads com falha"
+                impact = "Parte das midias pode nao ter sido salva."
+                action = "Revise failed_downloads e rode retry manual se necessario."
+            }
+        }
+        "PROFILE_STATUS_CRITICO" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "warning"
+                title = "Status critico de perfil"
+                impact = "Pelo menos um perfil ficou com extracao nao confiavel."
+                action = "Confira profile_status/provider_statuses e valide username/providers."
+            }
+        }
+        "ZERO_EXTRACTED_CONSECUTIVO" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "warning"
+                title = "Streak de zero extracao"
+                impact = "Runs consecutivas sem extracao aumentam risco de perda."
+                action = "Valide saude dos providers/conectividade e ajuste o threshold."
+            }
+        }
+        default {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "warning"
+                title = "Alerta operacional"
+                impact = "A run registrou uma anomalia operacional."
+                action = "Revise o log do wrapper e o relatorio da run."
+            }
+        }
+    }
+}
+
+function Add-AlertEvent {
     param(
         [string]$Reason,
         [string]$Details
     )
+
+    $definition = Get-AlertDefinition -Reason $Reason -Language $alertsLanguage
+    $detailText = [string]$Details
+    if ([string]::IsNullOrWhiteSpace($detailText)) {
+        $detailText = if ($alertsLanguage -eq "en-US") { "No details provided." } else { "Sem detalhes adicionais." }
+    }
+
+    $script:runAlertEvents += [pscustomobject]([ordered]@{
+        reason = [string]$definition.reason
+        severity = [string]$definition.severity
+        title = [string]$definition.title
+        impact = [string]$definition.impact
+        action = [string]$definition.action
+        details = $detailText
+    })
+
+    Write-JobLog "Evento de alerta registrado: reason=$($definition.reason) severity=$($definition.severity)." "WARN" | Out-Null
+}
+
+function Build-AggregatedAlertPayload {
+    param(
+        [object[]]$Events,
+        [string]$Language = "pt-BR",
+        [bool]$IncludeDebug = $false
+    )
+
+    if (-not $Events -or $Events.Count -eq 0) {
+        return $null
+    }
+
+    $lang = Normalize-AlertLanguage -Value $Language -Default "pt-BR"
+    $highestSeverity = "info"
+    $highestRank = 0
+    foreach ($event in $Events) {
+        $severityRank = Get-SeverityRank -Severity ([string](Get-ObjectPropertyValue -Object $event -Name "severity" -Default "warning"))
+        if ($severityRank -gt $highestRank) {
+            $highestRank = $severityRank
+            $highestSeverity = [string](Get-ObjectPropertyValue -Object $event -Name "severity" -Default "warning")
+        }
+    }
+
+    $severityEmoji = Get-SeverityEmoji -Severity $highestSeverity
+    $severityLabel = Get-SeverityLabel -Severity $highestSeverity -Language $lang
     $timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
     $hostName = $env:COMPUTERNAME
-    $subject = "[stories-job] $Reason"
-    $body = @(
-        "Reason: $Reason"
-        "When: $timestamp"
-        "Host: $hostName"
-        "Details: $Details"
-        "Project: $resolvedProjectRoot"
-    ) -join [Environment]::NewLine
+    $grouped = $Events | Group-Object -Property reason | Sort-Object @{ Expression = { -1 * (Get-SeverityRank -Severity ([string](Get-ObjectPropertyValue -Object $_.Group[0] -Name "severity" -Default "warning"))) } }, Name
+
+    $lines = @()
+    if ($lang -eq "en-US") {
+        $lines += "$severityEmoji [stories-job] Run Alerts"
+        $lines += "Severity: $severityLabel"
+        $lines += "When: $timestamp"
+        $lines += "Host: $hostName"
+        $lines += "Project: $resolvedProjectRoot"
+        $lines += "Events: $($Events.Count)"
+    } else {
+        $lines += "$severityEmoji [stories-job] Alertas da Execucao"
+        $lines += "Severidade: $severityLabel"
+        $lines += "Quando: $timestamp"
+        $lines += "Host: $hostName"
+        $lines += "Projeto: $resolvedProjectRoot"
+        $lines += "Eventos: $($Events.Count)"
+    }
+
+    $idx = 1
+    foreach ($group in $grouped) {
+        $entry = $group.Group[0]
+        $detailsList = @(
+            $group.Group |
+                ForEach-Object { [string](Get-ObjectPropertyValue -Object $_ -Name "details") } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                Select-Object -Unique
+        )
+
+        $lines += ""
+        $lines += "$idx. $([string](Get-ObjectPropertyValue -Object $entry -Name "title"))"
+        if ($lang -eq "en-US") {
+            $lines += "Impact: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
+            $lines += "Action: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
+            if ($detailsList.Count -gt 0) {
+                $lines += "Details: $($detailsList[0])"
+            }
+            if ($detailsList.Count -gt 1) {
+                $lines += "Additional details: $($detailsList.Count - 1)"
+            }
+            if ($group.Count -gt 1) {
+                $lines += "Occurrences: $($group.Count)"
+            }
+            if ($IncludeDebug) {
+                $lines += "Debug: reason=$([string](Get-ObjectPropertyValue -Object $entry -Name "reason")) severity=$([string](Get-ObjectPropertyValue -Object $entry -Name "severity"))"
+            }
+        } else {
+            $lines += "Impacto: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
+            $lines += "Acao: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
+            if ($detailsList.Count -gt 0) {
+                $lines += "Detalhe: $($detailsList[0])"
+            }
+            if ($detailsList.Count -gt 1) {
+                $lines += "Detalhes adicionais: $($detailsList.Count - 1)"
+            }
+            if ($group.Count -gt 1) {
+                $lines += "Ocorrencias: $($group.Count)"
+            }
+            if ($IncludeDebug) {
+                $lines += "Debug: reason=$([string](Get-ObjectPropertyValue -Object $entry -Name "reason")) severity=$([string](Get-ObjectPropertyValue -Object $entry -Name "severity"))"
+            }
+        }
+        $idx += 1
+    }
+
+    $subject = if ($lang -eq "en-US") {
+        "[stories-job][$severityLabel] run-alerts"
+    } else {
+        "[stories-job][$severityLabel] alertas-da-execucao"
+    }
+
+    return [ordered]@{
+        subject = $subject
+        body = ($lines -join [Environment]::NewLine)
+        severity = $highestSeverity
+        event_count = $Events.Count
+    }
+}
+
+function Send-AggregatedAlerts {
+    if ($script:alertsAlreadySent) {
+        return $true
+    }
+    if (-not $script:runAlertEvents -or $script:runAlertEvents.Count -eq 0) {
+        return $true
+    }
+
+    $payload = Build-AggregatedAlertPayload -Events $script:runAlertEvents -Language $alertsLanguage -IncludeDebug:$alertsIncludeDebug
+    if (-not $payload) {
+        return $true
+    }
+
+    $subject = [string](Get-ObjectPropertyValue -Object $payload -Name "subject")
+    $body = [string](Get-ObjectPropertyValue -Object $payload -Name "body")
+    $severity = [string](Get-ObjectPropertyValue -Object $payload -Name "severity")
+    $eventCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $payload -Name "event_count") -Default $script:runAlertEvents.Count
+    $reasons = @($script:runAlertEvents | ForEach-Object { [string](Get-ObjectPropertyValue -Object $_ -Name "reason") } | Select-Object -Unique | Sort-Object)
 
     $sent = $false
     if (Send-TelegramAlert -Message $body) {
@@ -474,9 +858,55 @@ function Send-Alert {
     if (Send-SmtpAlert -Subject $subject -Body $body) {
         $sent = $true
     }
-    if (-not $sent) {
-        Write-JobLog "Alerta NAO enviado (nenhum canal configurado): $Reason | $Details" "WARN"
+
+    if ($sent) {
+        Write-JobLog "Alerta agregado enviado: severity=$severity events=$eventCount reasons='$($reasons -join ",")'" | Out-Null
+    } else {
+        Write-JobLog "Alerta agregado NAO enviado (nenhum canal configurado): reasons='$($reasons -join ",")'" "WARN" | Out-Null
     }
+
+    $script:alertsAlreadySent = $true
+    return $sent
+}
+
+function Register-AlertAndFlushIfFatal {
+    param(
+        [string]$Reason,
+        [string]$Details
+    )
+
+    Add-AlertEvent -Reason $Reason -Details $Details
+    Send-AggregatedAlerts | Out-Null
+}
+
+function Register-AlertEvent {
+    param(
+        [string]$Reason,
+        [string]$Details
+    )
+
+    Add-AlertEvent -Reason $Reason -Details $Details
+}
+
+function Send-RunAlertsIfAny {
+    Send-AggregatedAlerts | Out-Null
+}
+
+$alertStatusInconclusive = if ($alertsLanguage -eq "en-US") { "inconclusive" } else { "inconclusivo" }
+$alertStatusUnknown = if ($alertsLanguage -eq "en-US") { "unknown" } else { "desconhecido" }
+if ($alertsLanguage -eq "en-US") {
+    Write-JobLog "Alerts configured. language='$alertsLanguage' include_debug=$alertsIncludeDebug statuses='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
+} else {
+    Write-JobLog "Alertas configurados. language='$alertsLanguage' include_debug=$alertsIncludeDebug status='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
+}
+
+function Get-DailyDigestSubjectLine {
+    param([string]$DayKey)
+
+    if ($alertsLanguage -eq "en-US") {
+        return "[stories-job] daily-summary $DayKey"
+    }
+    return "[stories-job] resumo-diario $DayKey"
 }
 
 $observabilityScriptPath = Join-Path $PSScriptRoot "observability.ps1"
@@ -592,7 +1022,7 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
 if (-not $attemptSucceeded) {
     $detail = "Falha apos $MaxAttempts tentativa(s). Exit code final: $finalExitCode."
     Write-JobLog $detail "ERROR"
-    Send-Alert -Reason "FALHA_EXECUCAO" -Details $detail
+    Register-AlertAndFlushIfFatal -Reason "FALHA_EXECUCAO" -Details $detail
     Send-Heartbeat -Event "fail" -ExitCode $finalExitCode -Details $detail
     exit $finalExitCode
 }
@@ -601,7 +1031,7 @@ $reportFile = Get-LatestStoriesReportFile -KnownReports $knownReports
 if (-not $reportFile) {
     $detail = "Execucao python retornou sucesso, mas nenhum stories_run_*.json foi encontrado."
     Write-JobLog $detail "ERROR"
-    Send-Alert -Reason "RELATORIO_AUSENTE" -Details $detail
+    Register-AlertAndFlushIfFatal -Reason "RELATORIO_AUSENTE" -Details $detail
     Send-Heartbeat -Event "fail" -ExitCode 3 -Details $detail
     exit 3
 }
@@ -610,7 +1040,7 @@ $reportObj = Read-JsonFile -Path $reportFile.FullName
 if (-not $reportObj) {
     $detail = "Falha ao ler relatorio: $($reportFile.FullName)"
     Write-JobLog $detail "ERROR"
-    Send-Alert -Reason "RELATORIO_INVALIDO" -Details $detail
+    Register-AlertAndFlushIfFatal -Reason "RELATORIO_INVALIDO" -Details $detail
     Send-Heartbeat -Event "fail" -ExitCode 4 -Details $detail
     exit 4
 }
@@ -668,12 +1098,12 @@ if ($profileStatusCounts.Count -gt 0) {
 
 if ($failedDownloads -gt 0) {
     $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
-    Send-Alert -Reason "DOWNLOADS_COM_FALHA" -Details $detail
+    Register-AlertEvent -Reason "DOWNLOADS_COM_FALHA" -Details $detail
 }
 
 if ($criticalProfileStatuses.Count -gt 0) {
     $detail = "Relatorio '$($reportFile.Name)' registrou status critico em perfil: $($criticalProfileStatuses -join "; ")."
-    Send-Alert -Reason "PROFILE_STATUS_CRITICO" -Details $detail
+    Register-AlertEvent -Reason "PROFILE_STATUS_CRITICO" -Details $detail
 }
 
 $reportDayKey = Get-ReportDayKeyFromFileName -FileName $reportFile.Name
@@ -719,9 +1149,10 @@ Write-JsonFile -Path $jobStatePath -Data $newState
 
 if ($ZeroExtractedConsecutiveAlertThreshold -gt 0 -and $currentStreak -eq $ZeroExtractedConsecutiveAlertThreshold) {
     $detail = "Streak de extracted=0 atingiu $currentStreak execucoes consecutivas."
-    Send-Alert -Reason "ZERO_EXTRACTED_CONSECUTIVO" -Details $detail
+    Register-AlertEvent -Reason "ZERO_EXTRACTED_CONSECUTIVO" -Details $detail
 }
 
+Send-RunAlertsIfAny
 Send-Heartbeat -Event "success" -ExitCode 0 -Details "run-ok"
 Write-JobLog "Job finalizado com sucesso."
 exit 0

@@ -30,5 +30,9 @@
       "send_at_hour": 22,
       "send_channels": ["telegram", "smtp"]
     }
+  },
+  "alerts": {
+    "language": "pt-BR",
+    "include_debug": false
   }
 }
