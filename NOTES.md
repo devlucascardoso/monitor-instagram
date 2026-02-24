@@ -73,6 +73,32 @@
   - `observability.daily_digest.enabled`: envia resumo diario por Telegram/SMTP.
   - `observability.daily_digest.send_at_hour`: hora local para envio unico do digest (ex.: `22`).
 
+## Decisao UX OSS (Agendamento)
+- Para publicacao open-source, o controle de `At logon` fica como parametro de CLI (`-AddLogonTrigger`) no `register_stories_task.ps1`.
+- Motivos:
+  - Fica explicito no momento certo (provisionamento da task).
+  - Evita confusao de "mudei `config.json` e nada aconteceu".
+  - Mantem separacao: `config.json` controla runtime; `register_stories_task.ps1` controla agendamento.
+- Evolucao futura (quando houver necessidade de setup declarativo para time/CI/multiplas maquinas):
+  - Suportar leitura de agendamento via config com precedencia clara: `CLI > config > default`.
+
+## Parametros do Register Task
+- Script: `register_stories_task.ps1`
+- Objetivo: registrar/atualizar a task `MonitorInstagramStories` no Task Scheduler.
+- Parametros disponiveis:
+  - `-TaskName` (string, default `MonitorInstagramStories`): nome da task no Windows.
+  - `-WrapperPath` (string, default `.\run_stories_job.ps1`): caminho do wrapper executado pela task.
+  - `-Schedule` (`TwiceDaily|Hourly`, default `TwiceDaily`): modo de geracao dos triggers diarios.
+  - `-AtTimes` (string[], default `10:00,22:00`): horarios `HH:mm` usados quando `-Schedule TwiceDaily`.
+  - `-HourlyIntervalHours` (int, default `1`): intervalo em horas (1-23) quando `-Schedule Hourly`.
+  - `-AddLogonTrigger` (bool, default `true`): adiciona trigger `At logon` para rodar ao logar/ligar.
+  - `-WakeToRun` (switch, default desligado): permite wake do computador para executar a task.
+  - `-Force` (switch, default desligado): substitui task existente com o mesmo nome.
+- Comandos de referencia:
+  - Horario 1h com logon (padrao): `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force`
+  - Horario 1h sem logon: `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -AddLogonTrigger:$false -Force`
+  - 2x ao dia (10:00 e 22:00): `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule TwiceDaily -AtTimes 10:00,22:00 -Force`
+
 ## Hardening Implementado (2026-02-22)
 - Script `run_stories_job.ps1` criado com:
   - Retry/backoff (3 tentativas por padrao, 30s/90s).
@@ -99,6 +125,18 @@
   - Fingerprint prioriza `pk` da story (quando disponivel) e URL canonica.
   - Compatibilidade com fingerprint legado para nao quebrar `seen` existente.
   - Dedupe cross-provider (`instasaved` + `anonyig`) reduz duplicacao no mesmo run.
+
+## Testabilidade de Resiliencia (A+B + C complementar)
+- A) Contrato por provider com fixtures:
+  - `tests/test_provider_contracts.py`
+  - Fixtures: `tests/fixtures/providers/*`
+  - Valida parser/dedupe para `instasaved` e `anonyig` sem rede.
+- B) Falha controlada:
+  - `tests/test_resilience_failures.py`
+  - Cobre retry de download, timeout controlado, lock stale e state corrompido.
+- C) Smoke E2E complementar (opt-in):
+  - `tests/test_smoke_anonyig.py` com `RUN_SMOKE=1`
+  - `tests/test_smoke_instasaved.py` com `RUN_SMOKE_INSTASAVED=1`
 
 ## Modularizacao (2026-02-23)
 - Runtime dividido em modulos para manutencao mais segura:

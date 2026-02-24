@@ -1,0 +1,42 @@
+{
+  "result": [
+    {
+      "pk": "3837644797574432947",
+      "image_versions2": {
+        "candidates": [
+          {
+            "url": "https://scontent.cdninstagram.com/v/t51.82787-15/640176727_alpha_n.jpg?foo=999"
+          }
+        ]
+      }
+    },
+    {
+      "pk": "9999999999999999",
+      "video_versions": [
+        {
+          "url": "https://video.cdninstagram.com/v/t50.2886-16/999999999_bar_n.mp4?x=1"
+        }
+      ]
+    },
+    {
+      "id": "9999999999999999",
+      "image_versions2": {
+        "candidates": [
+          {
+            "url": "https://scontent.cdninstagram.com/v/t51.82787-15/dup_should_skip.jpg?x=2"
+          }
+        ]
+      }
+    },
+    {
+      "pk": "1111111111111111",
+      "image_versions2": {
+        "candidates": [
+          {
+            "url": "/images/pinterest.png"
+          }
+        ]
+      }
+    }
+  ]
+}

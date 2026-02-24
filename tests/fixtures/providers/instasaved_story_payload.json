@@ -1,0 +1,23 @@
+{
+  "medias": [
+    {
+      "id": "3837644797574432947",
+      "type": "image",
+      "url": "https://scontent.cdninstagram.com/v/t51.82787-15/640176727_alpha_n.jpg?foo=1"
+    },
+    {
+      "id": "3837644797574432947",
+      "type": "image",
+      "preview": "https://scontent.cdninstagram.com/v/t51.82787-15/640176727_alpha_n.jpg?foo=2"
+    },
+    {
+      "id": "7777777777777777",
+      "type": "video",
+      "url": "https://video.cdninstagram.com/v/t50.2886-16/123456789_foo_n.mp4?abc=1"
+    },
+    {
+      "type": "image",
+      "url": "/images/pinterest.png"
+    }
+  ]
+}
