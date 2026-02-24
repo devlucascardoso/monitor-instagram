@@ -56,6 +56,16 @@ jobs:
           print(f"Compiled {len(files)} Python files successfully.")
           PY
 
-      - name: Run tests
+      - name: Run tests with coverage gate
         shell: bash
-        run: python -m pytest -q
+        run: |
+          python -m pytest -q \
+            --cov=config_runtime \
+            --cov=download \
+            --cov=extractors \
+            --cov=instagram_downloader \
+            --cov=main \
+            --cov=reporting \
+            --cov=state_store \
+            --cov-report=term-missing \
+            --cov-fail-under=60

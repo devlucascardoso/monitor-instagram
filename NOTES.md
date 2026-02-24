@@ -210,3 +210,33 @@
 - `tests/test_append_only_policy.py`:
   - valida contrato `append-only` (sem truncar `seen`);
   - valida que arquivo local preexistente nao e apagado quando story some do provider.
+
+## Cobertura - Gate e Plano de Subida (2026-02-24)
+- CI agora executa cobertura com gate minimo (`--cov-fail-under=60`) focado nos modulos de runtime:
+  - `config_runtime`, `download`, `extractors`, `instagram_downloader`, `main`, `reporting`, `state_store`.
+- Dependencia de coverage adicionada no ambiente de teste:
+  - `pytest-cov`.
+
+### Prioridade 1: `extractors/anonyig.py`
+- Objetivo: aumentar cobertura das ramificacoes de diagnostico e fallback.
+- Casos de teste recomendados:
+  - payload com erro `not_found` no corpo;
+  - payload com erro de bloqueio/captcha;
+  - retorno por `api_items`;
+  - fallback por links de DOM (`media.anonyig.com/get`);
+  - caminho de excecao controlada retornando `provider_error`.
+- Criterio de pronto (fase 1): elevar cobertura local do arquivo para ~55-60%.
+
+### Prioridade 2: `download.py`
+- Objetivo: cobrir fluxos de HTML fallback, descarte de arquivo pequeno e erros nao-retriaveis.
+- Casos de teste recomendados:
+  - resposta 200 com `text/html` + extração de `og:image`/`og:video`;
+  - resposta binaria com arquivo < 1KB (deve descartar);
+  - URL invalida/bloqueada;
+  - erro 4xx nao-retriavel sem sucesso final;
+  - excecao inesperada no fluxo de download.
+- Criterio de pronto (fase 1): elevar cobertura local do arquivo para ~70%.
+
+### Ajuste gradual do gate (apos fase 1)
+- Manter gate 60 inicialmente.
+- Subir para 65 quando `anonyig.py` e `download.py` atingirem os criterios da fase 1.
