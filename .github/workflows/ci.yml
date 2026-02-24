@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Sanity check - sensitive files must not be versioned
+        shell: bash
+        run: |
+          set -euo pipefail
+          disallowed_files=(config.json .env)
+          for file in "${disallowed_files[@]}"; do
+            if git ls-files --error-unmatch "$file" >/dev/null 2>&1; then
+              echo "ERROR: '$file' is tracked by git. Use example files only."
+              exit 1
+            fi
+          done
+
+      - name: Syntax check (py_compile)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import py_compile
+          import subprocess
+
+          out = subprocess.check_output(["git", "ls-files", "*.py"], text=True)
+          files = [line.strip() for line in out.splitlines() if line.strip()]
+          for path in files:
+              py_compile.compile(path, doraise=True)
+          print(f"Compiled {len(files)} Python files successfully.")
+          PY
+
+      - name: Run tests
+        run: python -m pytest -q
+

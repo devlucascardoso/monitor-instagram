@@ -1,0 +1,221 @@
+# monitor-instagram (stories-only)
+
+Automacao focada em **nao perder stories** de perfis selecionados, com dedupe, retry, lock de execucao, relatorios e agendamento no Windows.
+
+## Escopo atual
+
+- Missao ativa: `stories` apenas.
+- Fluxos de `posts/reels/highlights` estao isolados e fora do caminho principal.
+- Politica de retencao: **append-only** (`downloads` + `seen`).
+  - Nao apaga stories locais automaticamente.
+  - Nao sincroniza exclusao com Instagram.
+
+## Como funciona (resumo)
+
+1. Extrai stories com providers configurados (`instasaved`, `anonyig`).
+2. Dedupe por fingerprint estavel + estado persistido em `state/*_stories_seen.json`.
+3. Baixa apenas midias novas.
+4. Gera log (`runs/logs/stories_run_*.log`) e relatorio JSON (`runs/logs/stories_run_*.json`).
+5. Wrapper (`run_stories_job.ps1`) aplica retry/backoff, alertas e heartbeat opcional.
+
+## Requisitos
+
+- Windows + PowerShell
+- Python 3.12+ (recomendado)
+- Dependencias em `requirements.txt`
+
+Instalacao:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+playwright install chromium
+```
+
+## Setup local
+
+1. Config de runtime:
+
+```powershell
+Copy-Item .\config.example.json .\config.json
+```
+
+Edite `config.json` com os perfis monitorados.
+
+2. Variaveis opcionais (`.env`):
+
+```powershell
+Copy-Item .\.env.example .\.env
+```
+
+Preencha apenas o que usar:
+
+- Heartbeat: `HEARTBEAT_URL` (+ `HEARTBEAT_SEND_START` opcional)
+- Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
+- SMTP: `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, etc.
+
+## Execucao manual
+
+Direto no runtime Python:
+
+```powershell
+python instagram_downloader.py
+```
+
+Via wrapper (recomendado para operacao):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
+```
+
+## Agendamento (Task Scheduler)
+
+Registrar task 2x/dia (default: 10:00 e 22:00) + logon:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force
+```
+
+Registrar task horaria (ex.: a cada 1h) + logon:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
+```
+
+Registrar sem trigger de logon:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -AddLogonTrigger:$false -Force
+```
+
+### Parametros principais (`register_stories_task.ps1`)
+
+- `-TaskName` (default `MonitorInstagramStories`)
+- `-WrapperPath` (default `.\run_stories_job.ps1`)
+- `-Schedule` (`TwiceDaily|Hourly`)
+- `-AtTimes` (ex.: `10:00,22:00`, usado em `TwiceDaily`)
+- `-HourlyIntervalHours` (1..23, usado em `Hourly`)
+- `-AddLogonTrigger` (`$true/$false`)
+- `-WakeToRun` (switch)
+- `-Force` (sobrescreve task existente)
+
+## Observabilidade e status
+
+### Relatorio por run
+
+Arquivo: `runs/logs/stories_run_YYYYMMDD_HHMMSS.json`
+
+Inclui:
+
+- Totais (`extracted`, `downloaded`, `skipped_seen`, `failed_downloads`)
+- `profile_status_counts`
+- Por perfil:
+  - `profile_status`
+  - `provider_statuses`
+  - `extractor_errors`
+
+### Status por provider
+
+- `ok`
+- `no_stories`
+- `not_found`
+- `timeout`
+- `blocked`
+- `provider_error`
+- `unknown`
+
+### Status final por perfil
+
+- `ok`
+- `no_stories`
+- `not_found_confirmed`
+- `provider_issue`
+- `inconclusive`
+- `unknown`
+
+## Alertas operacionais (wrapper)
+
+`run_stories_job.ps1` alerta quando:
+
+- Falha de execucao (`exit code != 0`) -> `FALHA_EXECUCAO`
+- Relatorio ausente/invalido -> `RELATORIO_AUSENTE` / `RELATORIO_INVALIDO`
+- `failed_downloads > 0` -> `DOWNLOADS_COM_FALHA`
+- Status critico por perfil (`not_found_confirmed` ou `provider_issue`) -> `PROFILE_STATUS_CRITICO`
+- Streak de `extracted=0` atingiu limite -> `ZERO_EXTRACTED_CONSECUTIVO`
+
+## Troubleshooting rapido
+
+### 1) Muitos `502` em download
+
+- O runtime ja faz retry/backoff no download.
+- O wrapper tambem faz retry da execucao completa.
+- Verifique no job log:
+  - `runs/job_logs/stories_job_YYYYMMDD.log`
+- Se recorrente, mantenha provider fallback ativo em `provider_preference`.
+
+### 2) `extraidos=0` com stories visiveis
+
+- Verifique `profile_status` e `provider_statuses` no JSON da run.
+- Interpretacao rapida:
+  - `no_stories`: providers nao viram stories
+  - `provider_issue`: falha tecnica em todos providers
+  - `not_found_confirmed`: username possivelmente incorreto/inexistente
+  - `inconclusive`: resultados mistos
+
+### 3) Lock orfao
+
+- O wrapper tenta limpar lock orfao automaticamente antes da execucao.
+- Arquivo de lock default: `state/.stories_downloader.lock`
+- Mensagens no log:
+  - `Lock orfao removido`
+  - `Lock ativo detectado`
+
+### 4) Retries do job
+
+- Defaults do wrapper:
+  - `MaxAttempts=3`
+  - `BackoffSeconds=30,90`
+- Exemplo custom:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
+```
+
+## Estrutura relevante
+
+- `main.py`: orquestracao do runtime stories
+- `extractors/`: providers + normalizacao
+- `download.py`: download/retry/validacao de midia
+- `state_store.py`: estado seen + lock
+- `reporting.py`: logs e relatorios
+- `run_stories_job.ps1`: orquestracao operacional (retry/alerta/heartbeat)
+- `register_stories_task.ps1`: provisionamento do Task Scheduler
+- `observability.ps1`: resumo diario/digest
+
+## Desenvolvimento
+
+Executar testes:
+
+```powershell
+python -m pytest -q
+```
+
+Smoke tests de provider sao opt-in:
+
+- `RUN_SMOKE=1` (anonyig)
+- `RUN_SMOKE_INSTASAVED=1` (instasaved)
+
+## Seguranca de versionamento
+
+Arquivos locais/sensiveis nao devem ir para o git:
+
+- `config.json`
+- `.env`
+- `downloads/`, `runs/`, `state/`
+
+Use:
+
+- `config.example.json`
+- `.env.example`
+
