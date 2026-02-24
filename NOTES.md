@@ -47,6 +47,9 @@
 ## Operacao (Windows)
 - Setup de config local:
   - `Copy-Item .\config.example.json .\config.json` (edite os perfis localmente)
+- Setup opcional de variaveis via `.env` (recomendado):
+  - `Copy-Item .\.env.example .\.env`
+  - Edite `.env` com heartbeat/alertas.
 - Execucao manual do wrapper:
   - `powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1`
 - Registro da task (modo horario, 1h):
@@ -56,6 +59,11 @@
 - Variaveis de alerta (opcional):
   - Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
   - SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TO`, `SMTP_USER`, `SMTP_PASS`, `SMTP_USE_SSL`
+- Heartbeat externo (opcional, recomendado):
+  - Base URL: `HEARTBEAT_URL` (ou `HEALTHCHECKS_PING_URL`)
+  - O valor de `HEARTBEAT_URL` para Healthchecks e a URL completa com UUID: `https://hc-ping.com/<seu-uuid>`
+  - URLs customizadas (opcional): `HEARTBEAT_START_URL`, `HEARTBEAT_SUCCESS_URL`, `HEARTBEAT_FAIL_URL`
+  - `start` opcional: `HEARTBEAT_SEND_START=true`
 
 ## Hardening Implementado (2026-02-22)
 - Script `run_stories_job.ps1` criado com:
@@ -63,6 +71,7 @@
   - Log proprio em `runs/job_logs/stories_job_YYYYMMDD.log`.
   - Leitura do relatorio `stories_run_*.json` para regras de alerta.
   - Estado de streak em `state/stories_job_state.json`.
+  - Heartbeat externo minimo: `success` no fim, `fail` em erro, `start` opcional.
 - Script `register_stories_task.ps1` criado para agendar:
   - Task `MonitorInstagramStories` com suporte a triggers diarios fixos ou modo horario.
   - Configuracao para ignorar instancia concorrente e opcao de wake.

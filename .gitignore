@@ -21,6 +21,7 @@ state/
 # Local secrets/config variants
 .env
 .env.*
+!.env.example
 config.json
 
 # OS/editor noise

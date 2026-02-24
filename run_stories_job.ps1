@@ -1,6 +1,7 @@
 param(
     [string]$ProjectRoot = $PSScriptRoot,
     [string]$PythonExe = "python",
+    [string]$EnvFile = ".env",
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
     [int]$ZeroExtractedConsecutiveAlertThreshold = 3
@@ -60,6 +61,110 @@ New-Item -ItemType Directory -Path $jobLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $runLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 
+function Import-DotEnvFile {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+
+    Get-Content -Path $Path -Encoding UTF8 | ForEach-Object {
+        $line = $_.Trim()
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith("#")) {
+            return
+        }
+
+        if ($line.StartsWith("export ")) {
+            $line = $line.Substring(7).Trim()
+        }
+
+        $separatorIndex = $line.IndexOf("=")
+        if ($separatorIndex -le 0) {
+            return
+        }
+
+        $key = $line.Substring(0, $separatorIndex).Trim()
+        $value = $line.Substring($separatorIndex + 1).Trim()
+        if ([string]::IsNullOrWhiteSpace($key)) {
+            return
+        }
+
+        $valueWasQuoted = $false
+        if ($value.Length -ge 2) {
+            $startsWithDouble = $value.StartsWith('"')
+            $endsWithDouble = $value.EndsWith('"')
+            $startsWithSingle = $value.StartsWith("'")
+            $endsWithSingle = $value.EndsWith("'")
+            if (($startsWithDouble -and $endsWithDouble) -or ($startsWithSingle -and $endsWithSingle)) {
+                $valueWasQuoted = $true
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+        if (-not $valueWasQuoted) {
+            $inlineCommentIdx = $value.IndexOf(" #")
+            if ($inlineCommentIdx -ge 0) {
+                $value = $value.Substring(0, $inlineCommentIdx).TrimEnd()
+            }
+        }
+
+        [System.Environment]::SetEnvironmentVariable($key, $value, "Process")
+    }
+}
+
+$resolvedEnvFile = if ([System.IO.Path]::IsPathRooted($EnvFile)) {
+    $EnvFile
+} else {
+    Join-Path $resolvedProjectRoot $EnvFile
+}
+$dotenvLoaded = $false
+$dotenvLoadError = ""
+if (Test-Path -LiteralPath $resolvedEnvFile) {
+    try {
+        Import-DotEnvFile -Path $resolvedEnvFile
+        $dotenvLoaded = $true
+    } catch {
+        $dotenvLoadError = $_.Exception.Message
+    }
+}
+
+$heartbeatBaseUrl = [string]$env:HEARTBEAT_URL
+if ([string]::IsNullOrWhiteSpace($heartbeatBaseUrl)) {
+    $heartbeatBaseUrl = [string]$env:HEALTHCHECKS_PING_URL
+}
+$heartbeatBaseUrl = $heartbeatBaseUrl.Trim()
+if (-not [string]::IsNullOrWhiteSpace($heartbeatBaseUrl)) {
+    $heartbeatBaseUrl = $heartbeatBaseUrl.TrimEnd("/")
+}
+
+$heartbeatEnabled = -not [string]::IsNullOrWhiteSpace($heartbeatBaseUrl)
+$heartbeatSendStart = if ([string]::IsNullOrWhiteSpace($env:HEARTBEAT_SEND_START)) {
+    $false
+} else {
+    @("1", "true", "yes", "on") -contains $env:HEARTBEAT_SEND_START.Trim().ToLowerInvariant()
+}
+
+$heartbeatStartUrl = if (-not [string]::IsNullOrWhiteSpace($env:HEARTBEAT_START_URL)) {
+    [string]$env:HEARTBEAT_START_URL
+} elseif ($heartbeatEnabled) {
+    "$heartbeatBaseUrl/start"
+} else {
+    ""
+}
+$heartbeatSuccessUrl = if (-not [string]::IsNullOrWhiteSpace($env:HEARTBEAT_SUCCESS_URL)) {
+    [string]$env:HEARTBEAT_SUCCESS_URL
+} elseif ($heartbeatEnabled) {
+    "$heartbeatBaseUrl"
+} else {
+    ""
+}
+$heartbeatFailUrl = if (-not [string]::IsNullOrWhiteSpace($env:HEARTBEAT_FAIL_URL)) {
+    [string]$env:HEARTBEAT_FAIL_URL
+} elseif ($heartbeatEnabled) {
+    "$heartbeatBaseUrl/fail"
+} else {
+    ""
+}
+
 function Write-JobLog {
     param(
         [string]$Message,
@@ -70,6 +175,38 @@ function Write-JobLog {
     $line = "$ts [$Level] $Message"
     Add-Content -Path $jobLogPath -Value $line -Encoding UTF8
     Write-Output $line
+}
+
+function Send-Heartbeat {
+    param(
+        [ValidateSet("start", "success", "fail")]
+        [string]$Event,
+        [int]$ExitCode = 0,
+        [string]$Details = ""
+    )
+
+    if (-not $heartbeatEnabled) {
+        return
+    }
+
+    $targetUrl = switch ($Event) {
+        "start" { $heartbeatStartUrl }
+        "success" { $heartbeatSuccessUrl }
+        "fail" { $heartbeatFailUrl }
+        default { "" }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($targetUrl)) {
+        Write-JobLog "Heartbeat '$Event' ignorado (URL nao configurada)." "WARN"
+        return
+    }
+
+    try {
+        Invoke-WebRequest -Method Get -Uri $targetUrl -TimeoutSec 20 | Out-Null
+        Write-JobLog "Heartbeat '$Event' enviado (exit_code=$ExitCode)."
+    } catch {
+        Write-JobLog "Falha ao enviar heartbeat '$Event' para '$targetUrl': $($_.Exception.Message)" "WARN"
+    }
 }
 
 function Read-JsonFile {
@@ -233,7 +370,16 @@ Get-ChildItem -Path $runLogDir -Filter "stories_run_*.json" -File -ErrorAction S
 }
 
 Write-JobLog "Job iniciado. python='$PythonExe' max_attempts=$MaxAttempts backoff='$($BackoffSeconds -join ",")' threshold_zero=$ZeroExtractedConsecutiveAlertThreshold"
+if ($dotenvLoaded) {
+    Write-JobLog "Arquivo .env carregado: '$resolvedEnvFile'."
+} elseif (-not [string]::IsNullOrWhiteSpace($dotenvLoadError)) {
+    Write-JobLog "Falha ao carregar .env '$resolvedEnvFile': $dotenvLoadError" "WARN"
+}
 Clear-OrphanLock -LockPath $mainLockPath
+
+if ($heartbeatEnabled -and $heartbeatSendStart) {
+    Send-Heartbeat -Event "start" -ExitCode 0 -Details "job-started"
+}
 
 $finalExitCode = 1
 $attemptSucceeded = $false
@@ -295,6 +441,7 @@ if (-not $attemptSucceeded) {
     $detail = "Falha apos $MaxAttempts tentativa(s). Exit code final: $finalExitCode."
     Write-JobLog $detail "ERROR"
     Send-Alert -Reason "FALHA_EXECUCAO" -Details $detail
+    Send-Heartbeat -Event "fail" -ExitCode $finalExitCode -Details $detail
     exit $finalExitCode
 }
 
@@ -303,6 +450,7 @@ if (-not $reportFile) {
     $detail = "Execucao python retornou sucesso, mas nenhum stories_run_*.json foi encontrado."
     Write-JobLog $detail "ERROR"
     Send-Alert -Reason "RELATORIO_AUSENTE" -Details $detail
+    Send-Heartbeat -Event "fail" -ExitCode 3 -Details $detail
     exit 3
 }
 
@@ -311,6 +459,7 @@ if (-not $reportObj) {
     $detail = "Falha ao ler relatorio: $($reportFile.FullName)"
     Write-JobLog $detail "ERROR"
     Send-Alert -Reason "RELATORIO_INVALIDO" -Details $detail
+    Send-Heartbeat -Event "fail" -ExitCode 4 -Details $detail
     exit 4
 }
 
@@ -359,5 +508,6 @@ if ($ZeroExtractedConsecutiveAlertThreshold -gt 0 -and $currentStreak -eq $ZeroE
     Send-Alert -Reason "ZERO_EXTRACTED_CONSECUTIVO" -Details $detail
 }
 
+Send-Heartbeat -Event "success" -ExitCode 0 -Details "run-ok"
 Write-JobLog "Job finalizado com sucesso."
 exit 0
