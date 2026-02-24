@@ -629,9 +629,48 @@ if ($reportObj.PSObject.Properties.Name -contains "totals" -and $reportObj.total
 
 Write-JobLog "Resumo relatorio: file='$($reportFile.Name)' extracted=$extracted downloaded=$downloaded failed_downloads=$failedDownloads"
 
+$profileStatusCounts = @{}
+$criticalProfileStatuses = @()
+if ($reportObj.PSObject.Properties.Name -contains "profiles" -and $reportObj.profiles) {
+    foreach ($profile in $reportObj.profiles) {
+        $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username" -Default "unknown")
+        if ([string]::IsNullOrWhiteSpace($username)) {
+            $username = "unknown"
+        }
+
+        $profileStatus = [string](Get-ObjectPropertyValue -Object $profile -Name "profile_status" -Default "unknown")
+        if ([string]::IsNullOrWhiteSpace($profileStatus)) {
+            $profileStatus = "unknown"
+        }
+        $profileStatus = $profileStatus.Trim().ToLowerInvariant()
+
+        if (-not $profileStatusCounts.ContainsKey($profileStatus)) {
+            $profileStatusCounts[$profileStatus] = 0
+        }
+        $profileStatusCounts[$profileStatus] = (ConvertTo-IntSafe -Value $profileStatusCounts[$profileStatus] -Default 0) + 1
+
+        if ($profileStatus -in @("not_found_confirmed", "provider_issue")) {
+            $criticalProfileStatuses += "${username}:$profileStatus"
+        }
+    }
+}
+
+if ($profileStatusCounts.Count -gt 0) {
+    $statusPairs = @()
+    foreach ($statusName in ($profileStatusCounts.Keys | Sort-Object)) {
+        $statusPairs += "$statusName=$($profileStatusCounts[$statusName])"
+    }
+    Write-JobLog "Resumo profile_status: $($statusPairs -join ", ")"
+}
+
 if ($failedDownloads -gt 0) {
     $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
     Send-Alert -Reason "DOWNLOADS_COM_FALHA" -Details $detail
+}
+
+if ($criticalProfileStatuses.Count -gt 0) {
+    $detail = "Relatorio '$($reportFile.Name)' registrou status critico em perfil: $($criticalProfileStatuses -join "; ")."
+    Send-Alert -Reason "PROFILE_STATUS_CRITICO" -Details $detail
 }
 
 $reportDayKey = Get-ReportDayKeyFromFileName -FileName $reportFile.Name
@@ -671,6 +710,7 @@ $newState = [ordered]@{
     last_extracted = $extracted
     last_downloaded = $downloaded
     last_failed_downloads = $failedDownloads
+    last_profile_status_counts = $profileStatusCounts
 }
 Write-JsonFile -Path $jobStatePath -Data $newState
 

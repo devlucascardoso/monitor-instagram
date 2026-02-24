@@ -15,7 +15,9 @@ class ProfileRunStats:
     downloaded: int = 0
     skipped_seen: int = 0
     failed_downloads: int = 0
+    profile_status: str = "unknown"
     providers: Dict[str, int] = field(default_factory=dict)
+    provider_statuses: Dict[str, str] = field(default_factory=dict)
     provider_outcomes: Dict[str, Dict[str, int]] = field(default_factory=dict)
     extractor_errors: List[str] = field(default_factory=list)
     started_at: str = ""

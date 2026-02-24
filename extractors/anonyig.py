@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from urllib.parse import urljoin
 
 from config_runtime import MISSION_CATEGORY
@@ -14,6 +14,16 @@ try:
     from playwright.sync_api import sync_playwright
 except Exception:
     sync_playwright = None
+
+
+def _extract_error_message_from_anonyig_payload(payload: object) -> Optional[str]:
+    if not isinstance(payload, dict):
+        return None
+    for key in ("error", "message", "detail", "msg"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> List[dict]:
@@ -73,15 +83,17 @@ def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> L
     return _dedupe_items(out)
 
 
-def extract_items_anonyig_playwright(*, username: str, category: str, headless: bool, timeout_ms: int) -> List[dict]:
+def extract_items_anonyig_playwright_diagnostic(
+    *, username: str, category: str, headless: bool, timeout_ms: int
+) -> Tuple[List[dict], Optional[str]]:
     if category != MISSION_CATEGORY:
-        return []
+        return [], "categoria nao suportada"
     if sync_playwright is None:
-        raise RuntimeError("Playwright nao esta instalado. Instale playwright e rode a instalacao do browser.")
+        return [], "playwright nao esta instalado"
 
     clean_username = _sanitize_username(username)
     if not clean_username:
-        return []
+        return [], "username invalido"
 
     payloads: List[dict] = []
 
@@ -118,6 +130,21 @@ def extract_items_anonyig_playwright(*, username: str, category: str, headless: 
                 page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
                 page.wait_for_timeout(3500)
 
+                page_markers = page.evaluate(
+                    """() => {
+                        const text = (document.body && document.body.innerText ? document.body.innerText : "").toLowerCase();
+                        return {
+                            notFound: ["user not found", "profile not found", "doesn't exist", "does not exist", "not found"].some(p => text.includes(p)),
+                            blocked: ["captcha", "verify you are human", "access denied", "too many requests", "temporarily blocked"].some(p => text.includes(p))
+                        };
+                    }"""
+                )
+                if isinstance(page_markers, dict):
+                    if bool(page_markers.get("blocked")):
+                        return [], "anonyig blocked/captcha"
+                    if bool(page_markers.get("notFound")):
+                        return [], "anonyig not_found"
+
                 clicked = False
                 stories_btn = page.locator("button.tabs-component__button:has-text('stories')")
                 if stories_btn.count() > 0:
@@ -147,7 +174,18 @@ def extract_items_anonyig_playwright(*, username: str, category: str, headless: 
                     api_items.extend(_extract_items_from_anonyig_story_payload(payload, clean_username))
 
                 if api_items:
-                    return _dedupe_items(api_items)
+                    return _dedupe_items(api_items), None
+
+                for payload in payloads:
+                    msg = _extract_error_message_from_anonyig_payload(payload)
+                    if not msg:
+                        continue
+                    message_lc = msg.lower()
+                    if "not found" in message_lc or "doesn't exist" in message_lc or "does not exist" in message_lc:
+                        return [], f"anonyig not_found: {msg}"
+                    if "captcha" in message_lc or "blocked" in message_lc or "too many requests" in message_lc:
+                        return [], f"anonyig blocked: {msg}"
+                    return [], f"anonyig provider error: {msg}"
 
                 links = page.locator("a[href*='media.anonyig.com/get']")
                 dom_items: List[dict] = []
@@ -170,10 +208,20 @@ def extract_items_anonyig_playwright(*, username: str, category: str, headless: 
                         }
                     )
 
-                return _dedupe_items(dom_items)
+                return _dedupe_items(dom_items), None
             finally:
                 browser.close()
     except KeyboardInterrupt:
-        return []
+        return [], "anonyig interrupted"
     except Exception:
-        return []
+        return [], "anonyig provider error"
+
+
+def extract_items_anonyig_playwright(*, username: str, category: str, headless: bool, timeout_ms: int) -> List[dict]:
+    items, _ = extract_items_anonyig_playwright_diagnostic(
+        username=username,
+        category=category,
+        headless=headless,
+        timeout_ms=timeout_ms,
+    )
+    return items

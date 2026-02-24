@@ -15,9 +15,13 @@
   - Relatorio JSON por execucao em `runs/logs/stories_run_*.json`.
 - Config atualizado com parametros operacionais (`extract_retries`, `operational.lock_*`).
 
+## Politica de Retencao de Stories
+- Politica oficial: `append-only` em `downloads` + `seen`; o projeto nao apaga stories automaticamente.
+- O projeto nao tenta sincronizar exclusao com Instagram: se o story sumir do perfil antes de 24h, o arquivo local permanece preservado.
+
 ## Validacao Mais Recente
 - Compilacao: `python -m py_compile instagram_downloader.py` -> OK.
-- Testes: `python -m pytest -q` -> `4 passed, 1 skipped`.
+- Testes: `python -m pytest -q` -> `22 passed, 2 skipped`.
 - Execucao real (2026-02-22): download efetivo de stories em ambos perfis configurados.
   - Resultado observado: `extraidos=40`, `novos=40`, `falhas=0`.
 
@@ -148,3 +152,40 @@
   - `extractors/instasaved.py` e `extractors/anonyig.py` (provedores)
   - `main.py` (orquestracao da execucao)
 - `instagram_downloader.py` mantido como facade de compatibilidade (`main()` + wrappers legados).
+
+## Classificacao de Status (2026-02-24)
+- Objetivo: remover ambiguidade de `extraidos=0` sem usar precheck externo.
+- `main.py` agora classifica status por provider:
+  - `ok`, `no_stories`, `not_found`, `timeout`, `blocked`, `provider_error`, `unknown`.
+- `main.py` agora classifica status final por perfil:
+  - `ok`, `no_stories`, `not_found_confirmed`, `provider_issue`, `inconclusive`, `unknown`.
+- Regra atual:
+  - `not_found_confirmed`: todos providers retornaram `not_found`.
+  - `provider_issue`: todos providers falharam com status tecnico (`timeout/blocked/provider_error/unknown`).
+  - `no_stories`: todos providers retornaram `no_stories`.
+  - `ok`: houve extracao.
+  - `inconclusive`: mistura de resultados sem consenso.
+- Log por perfil ficou mais informativo:
+  - `status=<profile_status>` e `provider_status=<mapa por provider>`.
+- Relatorio `stories_run_*.json` recebeu novos campos por perfil:
+  - `profile_status`
+  - `provider_statuses`
+- Totais do relatorio receberam:
+  - `totals.profile_status_counts`
+
+## Alertas Operacionais (2026-02-24)
+- `run_stories_job.ps1` agora le `profile_status` do ultimo relatorio e aplica alerta adicional:
+  - `PROFILE_STATUS_CRITICO` quando existir `not_found_confirmed` ou `provider_issue`.
+- O job log registra resumo agregado:
+  - `Resumo profile_status: <status>=<count>`.
+- Estado do job (`state/stories_job_state.json`) passou a persistir:
+  - `last_profile_status_counts`.
+
+## Cobertura de Testes Adicional (2026-02-24)
+- `tests/test_profile_status_classification.py`:
+  - valida mapeamento de erro -> status por provider;
+  - valida resolucao de `profile_status`;
+  - valida retorno de `provider_statuses` no `extract_story_items`.
+- `tests/test_append_only_policy.py`:
+  - valida contrato `append-only` (sem truncar `seen`);
+  - valida que arquivo local preexistente nao e apagado quando story some do provider.
