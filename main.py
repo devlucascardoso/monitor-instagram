@@ -109,8 +109,23 @@ def main() -> int:
                 stats.providers = provider_counts
                 stats.extractor_errors = extractor_errors
                 stats.extracted = len(extracted_items)
+                stats.provider_outcomes = {}
 
                 for item in extracted_items:
+                    provider_name = str(item.get("provider", "unknown")).strip().lower()
+                    if not provider_name:
+                        provider_name = "unknown"
+                    provider_metrics = stats.provider_outcomes.setdefault(
+                        provider_name,
+                        {
+                            "extracted": 0,
+                            "downloaded": 0,
+                            "skipped_seen": 0,
+                            "failed_downloads": 0,
+                        },
+                    )
+                    provider_metrics["extracted"] += 1
+
                     media_url = item.get("download_url")
                     if not isinstance(media_url, str) or not media_url:
                         continue
@@ -128,6 +143,7 @@ def main() -> int:
                     ]
                     if any(key in seen for key in dedupe_keys):
                         stats.skipped_seen += 1
+                        provider_metrics["skipped_seen"] += 1
                         continue
 
                     now = datetime.now()
@@ -147,8 +163,10 @@ def main() -> int:
                         for key in dedupe_keys:
                             seen.add(key)
                         stats.downloaded += 1
+                        provider_metrics["downloaded"] += 1
                     else:
                         stats.failed_downloads += 1
+                        provider_metrics["failed_downloads"] += 1
 
                 save_seen_keys(seen_path, seen)
                 stats.finished_at = utc_now_iso()

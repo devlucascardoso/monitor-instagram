@@ -73,6 +73,24 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
             "lock_stale_minutes": 180,
         },
     )
+    cfg.setdefault(
+        "observability",
+        {
+            "daily_summary": {
+                "enabled": True,
+                "output_dir": "./runs/daily",
+                "formats": ["json", "csv"],
+                "backfill_on_start": True,
+                "backfill_days": 14,
+                "only_if_runs_exist": True,
+            },
+            "daily_digest": {
+                "enabled": False,
+                "send_at_hour": 22,
+                "send_channels": ["telegram", "smtp"],
+            },
+        },
+    )
 
     cfg["categories"] = normalize_categories(cfg["categories"])
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
@@ -89,6 +107,11 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
         raise ValueError("operational deve ser um objeto (dict) no config.json")
     cfg["operational"].setdefault("lock_file", ".stories_downloader.lock")
     cfg["operational"].setdefault("lock_stale_minutes", 180)
+
+    if not isinstance(cfg.get("observability"), dict):
+        raise ValueError("observability deve ser um objeto (dict) no config.json")
+    cfg["observability"].setdefault("daily_summary", {})
+    cfg["observability"].setdefault("daily_digest", {})
 
     return cfg
 

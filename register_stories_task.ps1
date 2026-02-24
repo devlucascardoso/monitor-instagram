@@ -5,6 +5,7 @@ param(
     [string]$Schedule = "TwiceDaily",
     [string[]]$AtTimes = @("10:00", "22:00"),
     [int]$HourlyIntervalHours = 1,
+    [bool]$AddLogonTrigger = $true,
     [switch]$WakeToRun,
     [switch]$Force
 )
@@ -96,6 +97,12 @@ $userId = if ([string]::IsNullOrWhiteSpace($env:USERDOMAIN)) {
 }
 $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
 
+if ($AddLogonTrigger) {
+    $triggers += New-ScheduledTaskTrigger -AtLogOn -User $userId
+    $triggerSummary = "$triggerSummary + at logon"
+    $taskDescription = "$taskDescription Dispara tambem no logon."
+}
+
 $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($existing) {
     if (-not $Force) {
@@ -119,7 +126,7 @@ Write-Output "Task registrada com sucesso:"
 Write-Output "  Name: $($task.TaskName)"
 Write-Output "  Wrapper: $resolvedWrapperPath"
 Write-Output "  Schedule: $Schedule"
-Write-Output "  Triggers: $triggerSummary (diario)"
+Write-Output "  Triggers: $triggerSummary"
 Write-Output "  LastRunTime: $($taskInfo.LastRunTime)"
 Write-Output "  NextRunTime: $($taskInfo.NextRunTime)"
 Write-Output "Para remover: Unregister-ScheduledTask -TaskName `"$TaskName`" -Confirm:`$false"

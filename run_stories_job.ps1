@@ -10,6 +10,106 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+function Get-ObjectPropertyValue {
+    param(
+        [object]$Object,
+        [string]$Name,
+        [object]$Default = $null
+    )
+
+    if ($null -eq $Object) {
+        return $Default
+    }
+
+    if ($Object -is [System.Collections.IDictionary]) {
+        if ($Object.Contains($Name)) {
+            return $Object[$Name]
+        }
+        return $Default
+    }
+
+    if ($Object.PSObject.Properties.Name -contains $Name) {
+        return $Object.$Name
+    }
+
+    return $Default
+}
+
+function ConvertTo-IntSafe {
+    param(
+        [object]$Value,
+        [int]$Default = 0
+    )
+
+    if ($null -eq $Value) {
+        return $Default
+    }
+
+    try {
+        return [int]$Value
+    } catch {
+        return $Default
+    }
+}
+
+function ConvertTo-BoolSafe {
+    param(
+        [object]$Value,
+        [bool]$Default = $false
+    )
+
+    if ($null -eq $Value) {
+        return $Default
+    }
+
+    if ($Value -is [bool]) {
+        return [bool]$Value
+    }
+
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return $Default
+    }
+
+    return @("1", "true", "yes", "on") -contains $text.Trim().ToLowerInvariant()
+}
+
+function Normalize-StringArray {
+    param(
+        [object]$Value,
+        [string[]]$Default = @()
+    )
+
+    $items = @()
+    if ($null -eq $Value) {
+        return $Default
+    }
+
+    if ($Value -is [System.Array] -or $Value -is [System.Collections.IList]) {
+        foreach ($entry in $Value) {
+            $text = [string]$entry
+            if ([string]::IsNullOrWhiteSpace($text)) {
+                continue
+            }
+            $normalized = $text.Trim().ToLowerInvariant()
+            if ($items -contains $normalized) {
+                continue
+            }
+            $items += $normalized
+        }
+    } else {
+        $text = [string]$Value
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $items += $text.Trim().ToLowerInvariant()
+        }
+    }
+
+    if ($items.Count -eq 0) {
+        return $Default
+    }
+    return $items
+}
+
 $resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
 $jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
 $runLogDir = Join-Path $resolvedProjectRoot "runs\logs"
@@ -57,9 +157,43 @@ $mainLockPath = if ([System.IO.Path]::IsPathRooted($lockFileName)) {
     Join-Path $stateDir $lockFileName
 }
 
+$observabilityCfg = Get-ObjectPropertyValue -Object $configObj -Name "observability"
+$dailySummaryCfg = Get-ObjectPropertyValue -Object $observabilityCfg -Name "daily_summary"
+$dailySummaryEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "enabled") -Default $true
+$dailySummaryOutputDirSetting = [string](Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "output_dir" -Default "runs/daily")
+if ([string]::IsNullOrWhiteSpace($dailySummaryOutputDirSetting)) {
+    $dailySummaryOutputDirSetting = "runs/daily"
+}
+$dailySummaryOutputDir = if ([System.IO.Path]::IsPathRooted($dailySummaryOutputDirSetting)) {
+    $dailySummaryOutputDirSetting
+} else {
+    Join-Path $resolvedProjectRoot $dailySummaryOutputDirSetting
+}
+$dailySummaryFormats = Normalize-StringArray -Value (Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "formats") -Default @("json", "csv")
+$dailySummaryFormats = @($dailySummaryFormats | Where-Object { $_ -in @("json", "csv") })
+if ($dailySummaryFormats.Count -eq 0) {
+    $dailySummaryFormats = @("json", "csv")
+}
+$dailySummaryBackfillOnStart = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "backfill_on_start") -Default $true
+$dailySummaryBackfillDays = [Math]::Min(365, [Math]::Max(1, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "backfill_days") -Default 14)))
+$dailySummaryOnlyIfRunsExist = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $dailySummaryCfg -Name "only_if_runs_exist") -Default $true
+
+$dailyDigestCfg = Get-ObjectPropertyValue -Object $observabilityCfg -Name "daily_digest"
+$dailyDigestEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "enabled") -Default $false
+$dailyDigestSendHour = [Math]::Min(23, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "send_at_hour") -Default 22)))
+$dailyDigestChannels = Normalize-StringArray -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "send_channels") -Default @("telegram", "smtp")
+$dailyDigestChannels = @($dailyDigestChannels | Where-Object { $_ -in @("telegram", "smtp") })
+if ($dailyDigestChannels.Count -eq 0) {
+    $dailyDigestChannels = @("telegram", "smtp")
+}
+$dailyDigestStatePath = Join-Path $stateDir "stories_daily_digest_state.json"
+
 New-Item -ItemType Directory -Path $jobLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $runLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+if ($dailySummaryEnabled) {
+    New-Item -ItemType Directory -Path $dailySummaryOutputDir -Force | Out-Null
+}
 
 function Import-DotEnvFile {
     param([string]$Path)
@@ -345,6 +479,12 @@ function Send-Alert {
     }
 }
 
+$observabilityScriptPath = Join-Path $resolvedProjectRoot "observability.ps1"
+if (-not (Test-Path -LiteralPath $observabilityScriptPath)) {
+    throw "Arquivo de observabilidade nao encontrado: '$observabilityScriptPath'"
+}
+. $observabilityScriptPath
+
 function Get-LatestStoriesReportFile {
     param([hashtable]$KnownReports)
     $reports = Get-ChildItem -Path $runLogDir -Filter "stories_run_*.json" -File -ErrorAction SilentlyContinue |
@@ -375,7 +515,16 @@ if ($dotenvLoaded) {
 } elseif (-not [string]::IsNullOrWhiteSpace($dotenvLoadError)) {
     Write-JobLog "Falha ao carregar .env '$resolvedEnvFile': $dotenvLoadError" "WARN"
 }
+if ($dailySummaryEnabled) {
+    Write-JobLog "Observability daily_summary=ON output='$dailySummaryOutputDir' formats='$($dailySummaryFormats -join ",")' backfill_days=$dailySummaryBackfillDays"
+} else {
+    Write-JobLog "Observability daily_summary=OFF"
+}
+if ($dailyDigestEnabled) {
+    Write-JobLog "Observability daily_digest=ON send_at_hour=$dailyDigestSendHour channels='$($dailyDigestChannels -join ",")'"
+}
 Clear-OrphanLock -LockPath $mainLockPath
+Invoke-DailySummaryBackfill
 
 if ($heartbeatEnabled -and $heartbeatSendStart) {
     Send-Heartbeat -Event "start" -ExitCode 0 -Details "job-started"
@@ -484,6 +633,28 @@ if ($failedDownloads -gt 0) {
     $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
     Send-Alert -Reason "DOWNLOADS_COM_FALHA" -Details $detail
 }
+
+$reportDayKey = Get-ReportDayKeyFromFileName -FileName $reportFile.Name
+if ([string]::IsNullOrWhiteSpace($reportDayKey)) {
+    $reportDayKey = (Get-Date).ToString("yyyy-MM-dd")
+}
+
+$dailySummaryForReportDay = $null
+if ($dailySummaryEnabled) {
+    $dailySummaryForReportDay = Build-DailySummaryForDay -DayKey $reportDayKey
+    $dailySummaryRuns = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object (Get-ObjectPropertyValue -Object $dailySummaryForReportDay -Name "runs") -Name "count") -Default 0
+
+    if (-not $dailySummaryOnlyIfRunsExist -or $dailySummaryRuns -gt 0) {
+        $writtenDailyPaths = Write-DailySummaryArtifacts -Summary $dailySummaryForReportDay
+        Write-JobLog "Resumo diario atualizado para $reportDayKey (runs=$dailySummaryRuns). arquivos='$($writtenDailyPaths -join ",")'"
+    } else {
+        Write-JobLog "Resumo diario ignorado para $reportDayKey (sem runs)." "WARN"
+    }
+}
+
+$todayKey = (Get-Date).ToString("yyyy-MM-dd")
+$digestSummary = if ($todayKey -eq $reportDayKey) { $dailySummaryForReportDay } else { $null }
+Send-DailyDigestIfDue -SummaryForToday $digestSummary
 
 $jobState = Read-JsonFile -Path $jobStatePath
 $previousStreak = 0

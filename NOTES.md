@@ -56,6 +56,9 @@
   - `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force`
 - Registro da task (2x ao dia, exemplo):
   - `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force`
+- Trigger imediato ao ligar/logar:
+  - O script de registro adiciona `At logon` por padrao (`AddLogonTrigger=true`).
+  - Para desativar: `powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -AddLogonTrigger:$false -Force`
 - Variaveis de alerta (opcional):
   - Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
   - SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TO`, `SMTP_USER`, `SMTP_PASS`, `SMTP_USE_SSL`
@@ -64,6 +67,11 @@
   - O valor de `HEARTBEAT_URL` para Healthchecks e a URL completa com UUID: `https://hc-ping.com/<seu-uuid>`
   - URLs customizadas (opcional): `HEARTBEAT_START_URL`, `HEARTBEAT_SUCCESS_URL`, `HEARTBEAT_FAIL_URL`
   - `start` opcional: `HEARTBEAT_SEND_START=true`
+- Observability (opcional via `config.json`):
+  - `observability.daily_summary.enabled`: gera consolidado diario em `runs/daily`.
+  - `observability.daily_summary.backfill_on_start`: preenche dias anteriores sem resumo.
+  - `observability.daily_digest.enabled`: envia resumo diario por Telegram/SMTP.
+  - `observability.daily_digest.send_at_hour`: hora local para envio unico do digest (ex.: `22`).
 
 ## Hardening Implementado (2026-02-22)
 - Script `run_stories_job.ps1` criado com:
@@ -72,6 +80,18 @@
   - Leitura do relatorio `stories_run_*.json` para regras de alerta.
   - Estado de streak em `state/stories_job_state.json`.
   - Heartbeat externo minimo: `success` no fim, `fail` em erro, `start` opcional.
+
+## Observabilidade Implementada (A+B)
+- Consolidado diario local:
+  - Arquivos em `runs/daily/stories_daily_YYYY-MM-DD.json` e `.csv`.
+  - Agregacao por total, perfil, provedor e perfil+provedor.
+- Backfill automatico:
+  - No inicio do job, reconstroi resumos de dias anteriores (janela configuravel) quando faltarem arquivos diarios.
+- Digest diario:
+  - Envio 1x/dia (hora configuravel) via canais configurados (`telegram`/`smtp`).
+  - Evita duplicidade de envio no mesmo dia via estado em `state/stories_daily_digest_state.json`.
+- Refactor:
+  - Funcoes de observabilidade movidas para `observability.ps1`; `run_stories_job.ps1` ficou focado em orquestracao.
 - Script `register_stories_task.ps1` criado para agendar:
   - Task `MonitorInstagramStories` com suporte a triggers diarios fixos ou modo horario.
   - Configuracao para ignorar instancia concorrente e opcao de wake.

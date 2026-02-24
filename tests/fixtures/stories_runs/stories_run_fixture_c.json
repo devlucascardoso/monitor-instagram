@@ -1,0 +1,32 @@
+{
+  "run_id": "fixture_c",
+  "started_at": "2026-02-24T12:00:00+00:00",
+  "finished_at": "2026-02-24T12:00:15+00:00",
+  "mission_category": "stories",
+  "profiles": [
+    {
+      "username": "gamma_profile",
+      "extracted": 2,
+      "downloaded": 1,
+      "skipped_seen": 1,
+      "failed_downloads": 0,
+      "providers": {
+        "instasaved": 2
+      },
+      "extractor_errors": [],
+      "started_at": "2026-02-24T12:00:00+00:00",
+      "finished_at": "2026-02-24T12:00:15+00:00"
+    }
+  ],
+  "totals": {
+    "profiles": 1,
+    "extracted": 2,
+    "downloaded": 1,
+    "skipped_seen": 1,
+    "failed_downloads": 0
+  },
+  "providers": [
+    "instasaved"
+  ],
+  "log_file": "runs\\logs\\stories_run_fixture_c.log"
+}

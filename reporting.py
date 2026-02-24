@@ -16,6 +16,7 @@ class ProfileRunStats:
     skipped_seen: int = 0
     failed_downloads: int = 0
     providers: Dict[str, int] = field(default_factory=dict)
+    provider_outcomes: Dict[str, Dict[str, int]] = field(default_factory=dict)
     extractor_errors: List[str] = field(default_factory=list)
     started_at: str = ""
     finished_at: str = ""

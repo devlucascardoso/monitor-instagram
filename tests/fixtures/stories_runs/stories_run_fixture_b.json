@@ -1,0 +1,69 @@
+{
+  "run_id": "fixture_b",
+  "started_at": "2026-02-24T22:00:00+00:00",
+  "finished_at": "2026-02-24T22:00:30+00:00",
+  "mission_category": "stories",
+  "profiles": [
+    {
+      "username": "alpha_profile",
+      "extracted": 4,
+      "downloaded": 2,
+      "skipped_seen": 2,
+      "failed_downloads": 0,
+      "providers": {
+        "instasaved": 3,
+        "anonyig": 1
+      },
+      "provider_outcomes": {
+        "instasaved": {
+          "extracted": 3,
+          "downloaded": 2,
+          "skipped_seen": 1,
+          "failed_downloads": 0
+        },
+        "anonyig": {
+          "extracted": 1,
+          "downloaded": 0,
+          "skipped_seen": 1,
+          "failed_downloads": 0
+        }
+      },
+      "extractor_errors": [],
+      "started_at": "2026-02-24T22:00:00+00:00",
+      "finished_at": "2026-02-24T22:00:15+00:00"
+    },
+    {
+      "username": "beta_profile",
+      "extracted": 1,
+      "downloaded": 0,
+      "skipped_seen": 1,
+      "failed_downloads": 1,
+      "providers": {
+        "anonyig": 1
+      },
+      "provider_outcomes": {
+        "anonyig": {
+          "extracted": 1,
+          "downloaded": 0,
+          "skipped_seen": 1,
+          "failed_downloads": 1
+        }
+      },
+      "extractor_errors": [],
+      "started_at": "2026-02-24T22:00:15+00:00",
+      "finished_at": "2026-02-24T22:00:30+00:00"
+    }
+  ],
+  "totals": {
+    "profiles": 2,
+    "extracted": 5,
+    "downloaded": 2,
+    "skipped_seen": 3,
+    "failed_downloads": 1
+  },
+  "providers": [
+    "instasaved",
+    "anonyig"
+  ],
+  "log_file": "runs\\logs\\stories_run_fixture_b.log"
+}
