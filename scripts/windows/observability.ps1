@@ -374,6 +374,15 @@ function Format-DailyDigestMessage {
         }
     }
 
+    # Order by operational relevance: failures first, then new downloads.
+    $sortedProfiles = @(
+        $profiles |
+            Sort-Object `
+                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "failed_downloads") -Default 0) } }, `
+                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "downloaded") -Default 0) } }, `
+                @{ Expression = { [string](Get-ObjectPropertyValue -Object $_ -Name "username" -Default "") } }
+    )
+
     $statusLabel = ""
     $actionLine = ""
     $digestEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
@@ -386,23 +395,33 @@ function Format-DailyDigestMessage {
     } else {
         "$digestEmoji [stories-job]"
     }
+    $warningEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x26A0 -Fallback "!"
+    } else {
+        "!"
+    }
+    $okEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x2705 -Fallback "OK"
+    } else {
+        "OK"
+    }
     if ($language -eq "en-US") {
         if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
             $statusLabel = "attention"
-            $actionLine = "Action: review failed runs in runs/logs and rerun if needed."
+            $actionLine = "Next action: review failed runs in runs/logs and rerun if needed."
         } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
             $statusLabel = "no activity"
-            $actionLine = "Action: verify profile/provider health if this is unexpected."
+            $actionLine = "Next action: verify profile/provider health if this is unexpected."
         } else {
             $statusLabel = "ok"
         }
     } else {
         if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
             $statusLabel = "atencao"
-            $actionLine = "Acao: revisar runs com falha em runs/logs e reexecutar se necessario."
+            $actionLine = "Proxima acao: revisar runs com falha em runs/logs e reexecutar se necessario."
         } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
             $statusLabel = "sem atividade"
-            $actionLine = "Acao: validar saude de perfil/provider se isso for inesperado."
+            $actionLine = "Proxima acao: validar saude de perfil/provider se isso for inesperado."
         } else {
             $statusLabel = "ok"
         }
@@ -417,7 +436,7 @@ function Format-DailyDigestMessage {
         if (-not [string]::IsNullOrWhiteSpace($actionLine)) {
             $lines += $actionLine
         }
-        $lines += "Per profile:"
+        $lines += "Per profile (sorted by priority):"
     } else {
         $lines += "$digestTitlePrefix Resumo Diario ($dayKey)"
         $lines += "Runs: $runsCount | Extraidos: $totalExtracted | Novos: $totalDownloaded | Pulados: $totalSkipped | Falhas: $totalFailed"
@@ -426,19 +445,27 @@ function Format-DailyDigestMessage {
         if (-not [string]::IsNullOrWhiteSpace($actionLine)) {
             $lines += $actionLine
         }
-        $lines += "Por perfil:"
+        $lines += "Por perfil (ordenado por prioridade):"
     }
 
-    foreach ($profile in $profiles) {
+    $rank = 1
+    foreach ($profile in $sortedProfiles) {
         $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username")
         $profileExtracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "extracted") -Default 0
         $profileDownloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "downloaded") -Default 0
         $profileSkipped = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "skipped_seen") -Default 0
         $profileFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
-        $lines += "- ${username}: ext=$profileExtracted new=$profileDownloaded skip=$profileSkipped fail=$profileFailed"
+
+        $profileIndicator = if ($profileFailed -gt 0) { $warningEmoji } else { $okEmoji }
+        if ($language -eq "en-US") {
+            $lines += "$rank) $profileIndicator ${username} | new=$profileDownloaded ext=$profileExtracted skip=$profileSkipped fail=$profileFailed"
+        } else {
+            $lines += "$rank) $profileIndicator ${username} | novos=$profileDownloaded ext=$profileExtracted pulados=$profileSkipped falhas=$profileFailed"
+        }
+        $rank += 1
     }
 
-    if ($profiles.Count -eq 0) {
+    if ($sortedProfiles.Count -eq 0) {
         if ($language -eq "en-US") {
             $lines += "- no profiles in this summary"
         } else {
@@ -552,5 +579,322 @@ function Send-DailyDigestIfDue {
         Write-JobLog "Resumo diario enviado para $todayKey via canais '$($dailyDigestChannels -join ",")'."
     } else {
         Write-JobLog "Resumo diario NAO enviado (canais indisponiveis/falha)." "WARN"
+    }
+}
+
+function Get-DirectorySizeBytes {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        return [int64]0
+    }
+
+    $bytes = [int64]0
+    Get-ChildItem -LiteralPath $Path -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+            $bytes += [int64]$_.Length
+        } catch {
+        }
+    }
+    return $bytes
+}
+
+function Format-SizeHuman {
+    param([int64]$Bytes)
+
+    if ($Bytes -lt 1KB) {
+        return "$Bytes B"
+    }
+    if ($Bytes -lt 1MB) {
+        return ("{0:N1} KB" -f ($Bytes / 1KB))
+    }
+    if ($Bytes -lt 1GB) {
+        return ("{0:N1} MB" -f ($Bytes / 1MB))
+    }
+    return ("{0:N2} GB" -f ($Bytes / 1GB))
+}
+
+function Build-WeeklySummary {
+    param(
+        [datetime]$ReferenceDate = (Get-Date),
+        [int]$WindowDays = 7,
+        [string]$DownloadsPath = ""
+    )
+
+    $windowDaysSafe = [Math]::Min(28, [Math]::Max(1, $WindowDays))
+    $dayKeys = @()
+    for ($offset = 0; $offset -lt $windowDaysSafe; $offset++) {
+        $dayKeys += $ReferenceDate.Date.AddDays(-1 * $offset).ToString("yyyy-MM-dd")
+    }
+    $dayKeys = @($dayKeys | Sort-Object)
+
+    $totals = New-MetricBucket
+    $runsTotal = 0
+    $daysWithRuns = 0
+    $profilesMap = @{}
+
+    foreach ($dayKey in $dayKeys) {
+        $summary = Build-DailySummaryForDay -DayKey $dayKey
+        $runsObj = Get-ObjectPropertyValue -Object $summary -Name "runs"
+        $runCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $runsObj -Name "count") -Default 0
+        $runsTotal += $runCount
+        if ($runCount -gt 0) {
+            $daysWithRuns += 1
+        }
+
+        $totalsSource = Get-ObjectPropertyValue -Object $summary -Name "totals"
+        Add-MetricsFromSource -Bucket $totals -Source $totalsSource
+
+        $profiles = Get-ObjectPropertyValue -Object $summary -Name "profiles" -Default @()
+        foreach ($profile in $profiles) {
+            $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username" -Default "unknown")
+            if ([string]::IsNullOrWhiteSpace($username)) {
+                $username = "unknown"
+            }
+
+            if (-not $profilesMap.ContainsKey($username)) {
+                $profilesMap[$username] = New-MetricBucket
+            }
+            Add-MetricsFromSource -Bucket $profilesMap[$username] -Source $profile
+        }
+    }
+
+    $topProfiles = @()
+    foreach ($username in $profilesMap.Keys) {
+        $bucket = $profilesMap[$username]
+        $topProfiles += [ordered]@{
+            username = $username
+            extracted = ConvertTo-IntSafe -Value $bucket["extracted"] -Default 0
+            downloaded = ConvertTo-IntSafe -Value $bucket["downloaded"] -Default 0
+            skipped_seen = ConvertTo-IntSafe -Value $bucket["skipped_seen"] -Default 0
+            failed_downloads = ConvertTo-IntSafe -Value $bucket["failed_downloads"] -Default 0
+        }
+    }
+    $topProfiles = @(
+        $topProfiles |
+            Sort-Object `
+                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "failed_downloads") -Default 0) } }, `
+                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "downloaded") -Default 0) } }, `
+                @{ Expression = { [string](Get-ObjectPropertyValue -Object $_ -Name "username" -Default "") } } |
+            Select-Object -First 5
+    )
+
+    $downloadsBytes = Get-DirectorySizeBytes -Path $DownloadsPath
+    $startDay = $dayKeys[0]
+    $endDay = $dayKeys[-1]
+
+    return [ordered]@{
+        date_range = [ordered]@{
+            start = $startDay
+            end = $endDay
+            window_days = $windowDaysSafe
+            days_with_runs = $daysWithRuns
+        }
+        runs = [ordered]@{
+            total = $runsTotal
+        }
+        totals = [ordered]@{
+            extracted = ConvertTo-IntSafe -Value $totals["extracted"] -Default 0
+            downloaded = ConvertTo-IntSafe -Value $totals["downloaded"] -Default 0
+            skipped_seen = ConvertTo-IntSafe -Value $totals["skipped_seen"] -Default 0
+            failed_downloads = ConvertTo-IntSafe -Value $totals["failed_downloads"] -Default 0
+        }
+        storage = [ordered]@{
+            downloads_bytes = $downloadsBytes
+            downloads_human = Format-SizeHuman -Bytes $downloadsBytes
+            downloads_path = $DownloadsPath
+        }
+        profiles = $topProfiles
+    }
+}
+
+function Format-WeeklyDigestMessage {
+    param([object]$Summary)
+
+    $language = "pt-BR"
+    if (Get-Command Normalize-AlertLanguage -ErrorAction SilentlyContinue) {
+        try {
+            $configuredLanguage = Get-Variable -Name alertsLanguage -ValueOnly -ErrorAction Stop
+            $language = Normalize-AlertLanguage -Value $configuredLanguage -Default "pt-BR"
+        } catch {
+            $language = "pt-BR"
+        }
+    }
+
+    $rangeObj = Get-ObjectPropertyValue -Object $Summary -Name "date_range"
+    $totalsObj = Get-ObjectPropertyValue -Object $Summary -Name "totals"
+    $runsObj = Get-ObjectPropertyValue -Object $Summary -Name "runs"
+    $storageObj = Get-ObjectPropertyValue -Object $Summary -Name "storage"
+    $profiles = Get-ObjectPropertyValue -Object $Summary -Name "profiles" -Default @()
+
+    $startDay = [string](Get-ObjectPropertyValue -Object $rangeObj -Name "start" -Default "")
+    $endDay = [string](Get-ObjectPropertyValue -Object $rangeObj -Name "end" -Default "")
+    $windowDays = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $rangeObj -Name "window_days") -Default 7
+    $daysWithRuns = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $rangeObj -Name "days_with_runs") -Default 0
+    $runsTotal = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $runsObj -Name "total") -Default 0
+    $totalExtracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "extracted") -Default 0
+    $totalDownloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "downloaded") -Default 0
+    $totalFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "failed_downloads") -Default 0
+    $storageHuman = [string](Get-ObjectPropertyValue -Object $storageObj -Name "downloads_human" -Default "0 B")
+
+    $trendEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x1F4C8 -Fallback ""
+    } else {
+        ""
+    }
+    $warningEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x26A0 -Fallback "!"
+    } else {
+        "!"
+    }
+    $okEmoji = if (Get-Command Get-UnicodeSymbol -ErrorAction SilentlyContinue) {
+        Get-UnicodeSymbol -CodePoint 0x2705 -Fallback "OK"
+    } else {
+        "OK"
+    }
+
+    $titlePrefix = if ([string]::IsNullOrWhiteSpace($trendEmoji)) { "[stories-job]" } else { "$trendEmoji [stories-job]" }
+    $statusLabel = if ($totalFailed -gt 0) { if ($language -eq "en-US") { "attention" } else { "atencao" } } else { "ok" }
+    $actionLine = if ($language -eq "en-US") {
+        if ($totalFailed -gt 0) { "Next action: inspect failed runs and retry affected downloads." } else { "Next action: keep scheduler active and monitor trend continuity." }
+    } else {
+        if ($totalFailed -gt 0) { "Proxima acao: revisar runs com falha e reexecutar downloads afetados." } else { "Proxima acao: manter scheduler ativo e monitorar continuidade da tendencia." }
+    }
+
+    $lines = @()
+    if ($language -eq "en-US") {
+        $lines += "$titlePrefix Weekly Summary ($startDay to $endDay)"
+        $lines += "Runs: $runsTotal | Extracted: $totalExtracted | Downloaded: $totalDownloaded | Failed: $totalFailed"
+        $lines += "Coverage: $daysWithRuns/$windowDays day(s) with runs"
+        $lines += "Downloads size: $storageHuman"
+        $lines += "Status: $statusLabel"
+        $lines += $actionLine
+        $lines += "Top profiles:"
+    } else {
+        $lines += "$titlePrefix Resumo Semanal ($startDay a $endDay)"
+        $lines += "Runs: $runsTotal | Extraidos: $totalExtracted | Novos: $totalDownloaded | Falhas: $totalFailed"
+        $lines += "Cobertura: $daysWithRuns/$windowDays dia(s) com execucao"
+        $lines += "Espaco downloads: $storageHuman"
+        $lines += "Status: $statusLabel"
+        $lines += $actionLine
+        $lines += "Top perfis:"
+    }
+
+    $rank = 1
+    foreach ($profile in $profiles) {
+        $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username" -Default "unknown")
+        $downloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "downloaded") -Default 0
+        $failed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
+        $extracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "extracted") -Default 0
+        $indicator = if ($failed -gt 0) { $warningEmoji } else { $okEmoji }
+        if ($language -eq "en-US") {
+            $lines += "$rank) $indicator ${username} | new=$downloaded ext=$extracted fail=$failed"
+        } else {
+            $lines += "$rank) $indicator ${username} | novos=$downloaded ext=$extracted falhas=$failed"
+        }
+        $rank += 1
+    }
+    if ($profiles.Count -eq 0) {
+        if ($language -eq "en-US") {
+            $lines += "- no profile metrics in this window"
+        } else {
+            $lines += "- sem metricas de perfil nesta janela"
+        }
+    }
+
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Get-WeekKey {
+    param([datetime]$Date)
+
+    $calendar = [System.Globalization.CultureInfo]::InvariantCulture.Calendar
+    $weekRule = [System.Globalization.CalendarWeekRule]::FirstFourDayWeek
+    $firstDay = [System.DayOfWeek]::Monday
+    $week = $calendar.GetWeekOfYear($Date, $weekRule, $firstDay)
+    return ("{0}-W{1:00}" -f $Date.Year, $week)
+}
+
+function Send-WeeklyDigestIfDue {
+    $enabled = $false
+    try {
+        $enabled = [bool](Get-Variable -Name weeklyDigestEnabled -ValueOnly -ErrorAction Stop)
+    } catch {
+        return
+    }
+    if (-not $enabled) {
+        return
+    }
+
+    $sendHour = 22
+    $sendWeekday = 0
+    $windowDays = 7
+    $statePath = ""
+    $channels = @("telegram", "smtp")
+    $downloadsPath = ""
+
+    try { $sendHour = [Math]::Min(23, [Math]::Max(0, [int](Get-Variable -Name weeklyDigestSendHour -ValueOnly -ErrorAction Stop))) } catch {}
+    try { $sendWeekday = [Math]::Min(6, [Math]::Max(0, [int](Get-Variable -Name weeklyDigestSendWeekday -ValueOnly -ErrorAction Stop))) } catch {}
+    try { $windowDays = [Math]::Min(28, [Math]::Max(1, [int](Get-Variable -Name weeklyDigestWindowDays -ValueOnly -ErrorAction Stop))) } catch {}
+    try { $statePath = [string](Get-Variable -Name weeklyDigestStatePath -ValueOnly -ErrorAction Stop) } catch {}
+    try { $downloadsPath = [string](Get-Variable -Name downloadsDir -ValueOnly -ErrorAction Stop) } catch {}
+    try { $channels = @(Get-Variable -Name weeklyDigestChannels -ValueOnly -ErrorAction Stop) } catch {}
+
+    $now = Get-Date
+    if ($now.Hour -lt $sendHour) {
+        return
+    }
+    if ([int]$now.DayOfWeek -ne $sendWeekday) {
+        return
+    }
+
+    $weekKey = Get-WeekKey -Date $now
+    $digestState = if (-not [string]::IsNullOrWhiteSpace($statePath)) { Read-JsonFile -Path $statePath } else { $null }
+    $lastSentWeek = [string](Get-ObjectPropertyValue -Object $digestState -Name "last_sent_week")
+    if ($lastSentWeek -eq $weekKey) {
+        return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($downloadsPath)) {
+        $downloadsPath = Join-Path $resolvedProjectRoot "downloads"
+    }
+    $summary = Build-WeeklySummary -ReferenceDate $now.Date -WindowDays $windowDays -DownloadsPath $downloadsPath
+    $runsTotal = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object (Get-ObjectPropertyValue -Object $summary -Name "runs") -Name "total") -Default 0
+    if ($runsTotal -eq 0) {
+        Write-JobLog "Resumo semanal nao enviado (sem runs na janela)."
+        return
+    }
+
+    $body = Format-WeeklyDigestMessage -Summary $summary
+    $subject = if (Get-Command Get-WeeklyDigestSubjectLine -ErrorAction SilentlyContinue) {
+        Get-WeeklyDigestSubjectLine -WeekKey $weekKey
+    } else {
+        "[stories-job] resumo semanal $weekKey"
+    }
+
+    $sent = $false
+    if ($channels -contains "telegram") {
+        if (Send-TelegramAlert -Message $body) {
+            $sent = $true
+        }
+    }
+    if ($channels -contains "smtp") {
+        if (Send-SmtpAlert -Subject $subject -Body $body) {
+            $sent = $true
+        }
+    }
+
+    if ($sent) {
+        if (-not [string]::IsNullOrWhiteSpace($statePath)) {
+            $newWeeklyState = [ordered]@{
+                last_sent_week = $weekKey
+                last_sent_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+                channels = $channels
+            }
+            Write-JsonFile -Path $statePath -Data $newWeeklyState
+        }
+        Write-JobLog "Resumo semanal enviado para $weekKey via canais '$($channels -join ",")'."
+    } else {
+        Write-JobLog "Resumo semanal NAO enviado (canais indisponiveis/falha)." "WARN"
     }
 }

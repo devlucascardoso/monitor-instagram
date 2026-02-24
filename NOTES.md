@@ -222,6 +222,30 @@
   - chaves internas e status tecnicos continuam em ingles.
   - mensagem final para usuario respeita idioma configurado.
 
+## P1 UX Operacional (2026-02-24)
+- Quiet hours para alertas nao-criticos:
+  - `alerts.quiet_hours.enabled`
+  - `alerts.quiet_hours.start_hour`
+  - `alerts.quiet_hours.end_hour`
+  - `alerts.quiet_hours.silence_severities`
+- Filtro de severidade por canal:
+  - `alerts.channels.telegram.min_severity` (default `warning`)
+  - `alerts.channels.smtp.min_severity` (default `critical`)
+- Template de alerta reforcado com acao unica por linha:
+  - `Proxima acao` (pt-BR)
+  - `Next action` (en-US)
+- Status rapido via CLI:
+  - `python -m instagram_downloader status`
+  - `python -m instagram_downloader status --json`
+  - Exibe ultima run, streak de zero-extracted, uso de disco e tendencia semanal.
+- Resumo semanal implementado:
+  - `observability.weekly_digest.enabled`
+  - `observability.weekly_digest.send_weekday` (0=domingo..6=sabado)
+  - `observability.weekly_digest.send_at_hour`
+  - `observability.weekly_digest.window_days`
+  - `observability.weekly_digest.send_channels`
+  - Conteudo: runs/novos/falhas da janela + top perfis + uso de disco em `downloads`.
+
 ## Cobertura de Testes Adicional (2026-02-24)
 - `tests/test_profile_status_classification.py`:
   - valida mapeamento de erro -> status por provider;

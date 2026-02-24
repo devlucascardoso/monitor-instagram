@@ -29,10 +29,31 @@
       "enabled": false,
       "send_at_hour": 22,
       "send_channels": ["telegram", "smtp"]
+    },
+    "weekly_digest": {
+      "enabled": false,
+      "send_weekday": 0,
+      "send_at_hour": 22,
+      "window_days": 7,
+      "send_channels": ["telegram", "smtp"]
     }
   },
   "alerts": {
     "language": "pt-BR",
-    "include_debug": false
+    "include_debug": false,
+    "quiet_hours": {
+      "enabled": false,
+      "start_hour": 23,
+      "end_hour": 7,
+      "silence_severities": ["warning", "info"]
+    },
+    "channels": {
+      "telegram": {
+        "min_severity": "warning"
+      },
+      "smtp": {
+        "min_severity": "critical"
+      }
+    }
   }
 }

@@ -89,6 +89,13 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
                 "send_at_hour": 22,
                 "send_channels": ["telegram", "smtp"],
             },
+            "weekly_digest": {
+                "enabled": False,
+                "send_weekday": 0,
+                "send_at_hour": 22,
+                "window_days": 7,
+                "send_channels": ["telegram", "smtp"],
+            },
         },
     )
     cfg.setdefault(
@@ -96,6 +103,16 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
         {
             "language": "pt-BR",
             "include_debug": False,
+            "quiet_hours": {
+                "enabled": False,
+                "start_hour": 23,
+                "end_hour": 7,
+                "silence_severities": ["warning", "info"],
+            },
+            "channels": {
+                "telegram": {"min_severity": "warning"},
+                "smtp": {"min_severity": "critical"},
+            },
         },
     )
 
@@ -119,11 +136,14 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
         raise ValueError("observability deve ser um objeto (dict) no config.json")
     cfg["observability"].setdefault("daily_summary", {})
     cfg["observability"].setdefault("daily_digest", {})
+    cfg["observability"].setdefault("weekly_digest", {})
 
     if not isinstance(cfg.get("alerts"), dict):
         raise ValueError("alerts deve ser um objeto (dict) no config.json")
     cfg["alerts"].setdefault("language", "pt-BR")
     cfg["alerts"].setdefault("include_debug", False)
+    cfg["alerts"].setdefault("quiet_hours", {})
+    cfg["alerts"].setdefault("channels", {})
 
     return cfg
 

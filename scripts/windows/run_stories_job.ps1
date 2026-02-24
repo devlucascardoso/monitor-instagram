@@ -131,6 +131,26 @@ function Normalize-AlertLanguage {
     }
 }
 
+function Normalize-Severity {
+    param(
+        [object]$Value,
+        [string]$Default = "warning"
+    )
+
+    $raw = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return $Default
+    }
+
+    $normalized = $raw.Trim().ToLowerInvariant()
+    switch ($normalized) {
+        "critical" { return "critical" }
+        "warning" { return "warning" }
+        "info" { return "info" }
+        default { return $Default }
+    }
+}
+
 $resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
 $jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
 $runLogDir = Join-Path $resolvedProjectRoot "runs\logs"
@@ -158,6 +178,20 @@ $stateDir = if ([System.IO.Path]::IsPathRooted($configuredStateDir)) {
     $configuredStateDir
 } else {
     Join-Path $resolvedProjectRoot $configuredStateDir
+}
+
+$configuredOutputDir = "downloads"
+if (
+    $configObj -and
+    $configObj.PSObject.Properties.Name -contains "output_dir" -and
+    -not [string]::IsNullOrWhiteSpace([string]$configObj.output_dir)
+) {
+    $configuredOutputDir = [string]$configObj.output_dir
+}
+$downloadsDir = if ([System.IO.Path]::IsPathRooted($configuredOutputDir)) {
+    $configuredOutputDir
+} else {
+    Join-Path $resolvedProjectRoot $configuredOutputDir
 }
 
 $lockFileName = ".stories_downloader.lock"
@@ -209,15 +243,45 @@ if ($dailyDigestChannels.Count -eq 0) {
 }
 $dailyDigestStatePath = Join-Path $stateDir "stories_daily_digest_state.json"
 
+$weeklyDigestCfg = Get-ObjectPropertyValue -Object $observabilityCfg -Name "weekly_digest"
+$weeklyDigestEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $weeklyDigestCfg -Name "enabled") -Default $false
+$weeklyDigestSendHour = [Math]::Min(23, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $weeklyDigestCfg -Name "send_at_hour") -Default 22)))
+$weeklyDigestSendWeekday = [Math]::Min(6, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $weeklyDigestCfg -Name "send_weekday") -Default 0)))
+$weeklyDigestWindowDays = [Math]::Min(28, [Math]::Max(1, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $weeklyDigestCfg -Name "window_days") -Default 7)))
+$weeklyDigestChannels = Normalize-StringArray -Value (Get-ObjectPropertyValue -Object $weeklyDigestCfg -Name "send_channels") -Default @("telegram", "smtp")
+$weeklyDigestChannels = @($weeklyDigestChannels | Where-Object { $_ -in @("telegram", "smtp") })
+if ($weeklyDigestChannels.Count -eq 0) {
+    $weeklyDigestChannels = @("telegram", "smtp")
+}
+$weeklyDigestStatePath = Join-Path $stateDir "stories_weekly_digest_state.json"
+
 $alertsCfg = Get-ObjectPropertyValue -Object $configObj -Name "alerts"
 $alertsLanguage = Normalize-AlertLanguage -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "language" -Default "pt-BR")
 $alertsIncludeDebug = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "include_debug") -Default $false
+
+$alertsQuietHoursCfg = Get-ObjectPropertyValue -Object $alertsCfg -Name "quiet_hours"
+$alertsQuietHoursEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertsQuietHoursCfg -Name "enabled") -Default $false
+$alertsQuietHoursStartHour = [Math]::Min(23, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $alertsQuietHoursCfg -Name "start_hour") -Default 23)))
+$alertsQuietHoursEndHour = [Math]::Min(23, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $alertsQuietHoursCfg -Name "end_hour") -Default 7)))
+$alertsQuietHoursSeverities = Normalize-StringArray -Value (Get-ObjectPropertyValue -Object $alertsQuietHoursCfg -Name "silence_severities") -Default @("warning", "info")
+$alertsQuietHoursSeverities = @($alertsQuietHoursSeverities | ForEach-Object { Normalize-Severity -Value $_ -Default "" } | Where-Object { $_ })
+if ($alertsQuietHoursSeverities.Count -eq 0) {
+    $alertsQuietHoursSeverities = @("warning", "info")
+}
+
+$alertsChannelsCfg = Get-ObjectPropertyValue -Object $alertsCfg -Name "channels"
+$alertsTelegramCfg = Get-ObjectPropertyValue -Object $alertsChannelsCfg -Name "telegram"
+$alertsSmtpCfg = Get-ObjectPropertyValue -Object $alertsChannelsCfg -Name "smtp"
+$alertsTelegramMinSeverity = Normalize-Severity -Value (Get-ObjectPropertyValue -Object $alertsTelegramCfg -Name "min_severity" -Default "warning") -Default "warning"
+$alertsSmtpMinSeverity = Normalize-Severity -Value (Get-ObjectPropertyValue -Object $alertsSmtpCfg -Name "min_severity" -Default "critical") -Default "critical"
+
 $script:runAlertEvents = @()
 $script:alertsAlreadySent = $false
 
 New-Item -ItemType Directory -Path $jobLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $runLogDir -Force | Out-Null
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+New-Item -ItemType Directory -Path $downloadsDir -Force | Out-Null
 if ($dailySummaryEnabled) {
     New-Item -ItemType Directory -Path $dailySummaryOutputDir -Force | Out-Null
 }
@@ -786,7 +850,7 @@ function Build-AggregatedAlertPayload {
         $lines += "$idx. $([string](Get-ObjectPropertyValue -Object $entry -Name "title"))"
         if ($lang -eq "en-US") {
             $lines += "Impact: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
-            $lines += "Action: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
+            $lines += "Next action: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
             if ($detailsList.Count -gt 0) {
                 $lines += "Details: $($detailsList[0])"
             }
@@ -801,7 +865,7 @@ function Build-AggregatedAlertPayload {
             }
         } else {
             $lines += "Impacto: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
-            $lines += "Acao: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
+            $lines += "Proxima acao: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
             if ($detailsList.Count -gt 0) {
                 $lines += "Detalhe: $($detailsList[0])"
             }
@@ -832,6 +896,41 @@ function Build-AggregatedAlertPayload {
     }
 }
 
+function Test-IsWithinQuietHours {
+    param(
+        [bool]$Enabled,
+        [int]$StartHour,
+        [int]$EndHour,
+        [datetime]$Now = (Get-Date)
+    )
+
+    if (-not $Enabled) {
+        return $false
+    }
+
+    $hour = $Now.Hour
+    if ($StartHour -eq $EndHour) {
+        return $false
+    }
+
+    if ($StartHour -lt $EndHour) {
+        return ($hour -ge $StartHour -and $hour -lt $EndHour)
+    }
+
+    return ($hour -ge $StartHour -or $hour -lt $EndHour)
+}
+
+function Test-ChannelSeverityAllows {
+    param(
+        [string]$AlertSeverity,
+        [string]$ChannelMinSeverity
+    )
+
+    $alert = Normalize-Severity -Value $AlertSeverity -Default "warning"
+    $min = Normalize-Severity -Value $ChannelMinSeverity -Default "warning"
+    return (Get-SeverityRank -Severity $alert) -ge (Get-SeverityRank -Severity $min)
+}
+
 function Send-AggregatedAlerts {
     if ($script:alertsAlreadySent) {
         return $true
@@ -847,22 +946,36 @@ function Send-AggregatedAlerts {
 
     $subject = [string](Get-ObjectPropertyValue -Object $payload -Name "subject")
     $body = [string](Get-ObjectPropertyValue -Object $payload -Name "body")
-    $severity = [string](Get-ObjectPropertyValue -Object $payload -Name "severity")
+    $severity = Normalize-Severity -Value (Get-ObjectPropertyValue -Object $payload -Name "severity" -Default "warning") -Default "warning"
     $eventCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $payload -Name "event_count") -Default $script:runAlertEvents.Count
     $reasons = @($script:runAlertEvents | ForEach-Object { [string](Get-ObjectPropertyValue -Object $_ -Name "reason") } | Select-Object -Unique | Sort-Object)
 
+    $isQuietNow = Test-IsWithinQuietHours -Enabled:$alertsQuietHoursEnabled -StartHour $alertsQuietHoursStartHour -EndHour $alertsQuietHoursEndHour
+    if ($isQuietNow -and ($alertsQuietHoursSeverities -contains $severity)) {
+        Write-JobLog "Alerta agregado silenciado por quiet_hours: severity=$severity intervalo=$alertsQuietHoursStartHour-$alertsQuietHoursEndHour reasons='$($reasons -join ",")'" "WARN" | Out-Null
+        $script:alertsAlreadySent = $true
+        return $true
+    }
+
+    $allowTelegram = Test-ChannelSeverityAllows -AlertSeverity $severity -ChannelMinSeverity $alertsTelegramMinSeverity
+    $allowSmtp = Test-ChannelSeverityAllows -AlertSeverity $severity -ChannelMinSeverity $alertsSmtpMinSeverity
+
     $sent = $false
-    if (Send-TelegramAlert -Message $body) {
+    if ($allowTelegram -and (Send-TelegramAlert -Message $body)) {
         $sent = $true
     }
-    if (Send-SmtpAlert -Subject $subject -Body $body) {
+    if ($allowSmtp -and (Send-SmtpAlert -Subject $subject -Body $body)) {
         $sent = $true
     }
 
     if ($sent) {
         Write-JobLog "Alerta agregado enviado: severity=$severity events=$eventCount reasons='$($reasons -join ",")'" | Out-Null
     } else {
-        Write-JobLog "Alerta agregado NAO enviado (nenhum canal configurado): reasons='$($reasons -join ",")'" "WARN" | Out-Null
+        if (-not $allowTelegram -and -not $allowSmtp) {
+            Write-JobLog "Alerta agregado NAO enviado (filtrado por severidade de canal): severity=$severity telegram_min=$alertsTelegramMinSeverity smtp_min=$alertsSmtpMinSeverity reasons='$($reasons -join ",")'" "WARN" | Out-Null
+        } else {
+            Write-JobLog "Alerta agregado NAO enviado (nenhum canal configurado): reasons='$($reasons -join ",")'" "WARN" | Out-Null
+        }
     }
 
     $script:alertsAlreadySent = $true
@@ -895,9 +1008,9 @@ function Send-RunAlertsIfAny {
 $alertStatusInconclusive = if ($alertsLanguage -eq "en-US") { "inconclusive" } else { "inconclusivo" }
 $alertStatusUnknown = if ($alertsLanguage -eq "en-US") { "unknown" } else { "desconhecido" }
 if ($alertsLanguage -eq "en-US") {
-    Write-JobLog "Alerts configured. language='$alertsLanguage' include_debug=$alertsIncludeDebug statuses='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
+    Write-JobLog "Alerts configured. language='$alertsLanguage' include_debug=$alertsIncludeDebug telegram_min=$alertsTelegramMinSeverity smtp_min=$alertsSmtpMinSeverity quiet_hours_enabled=$alertsQuietHoursEnabled quiet_hours='$alertsQuietHoursStartHour-$alertsQuietHoursEndHour' quiet_severities='$($alertsQuietHoursSeverities -join ",")' statuses='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
 } else {
-    Write-JobLog "Alertas configurados. language='$alertsLanguage' include_debug=$alertsIncludeDebug status='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
+    Write-JobLog "Alertas configurados. language='$alertsLanguage' include_debug=$alertsIncludeDebug telegram_min=$alertsTelegramMinSeverity smtp_min=$alertsSmtpMinSeverity quiet_hours_enabled=$alertsQuietHoursEnabled quiet_hours='$alertsQuietHoursStartHour-$alertsQuietHoursEndHour' quiet_severities='$($alertsQuietHoursSeverities -join ",")' status='ok,no_stories,not_found_confirmed,provider_issue,$alertStatusInconclusive,$alertStatusUnknown'" | Out-Null
 }
 
 function Get-DailyDigestSubjectLine {
@@ -907,6 +1020,15 @@ function Get-DailyDigestSubjectLine {
         return "[stories-job] daily-summary $DayKey"
     }
     return "[stories-job] resumo-diario $DayKey"
+}
+
+function Get-WeeklyDigestSubjectLine {
+    param([string]$WeekKey)
+
+    if ($alertsLanguage -eq "en-US") {
+        return "[stories-job] weekly-summary $WeekKey"
+    }
+    return "[stories-job] resumo-semanal $WeekKey"
 }
 
 $observabilityScriptPath = Join-Path $PSScriptRoot "observability.ps1"
@@ -955,6 +1077,9 @@ if ($dailySummaryEnabled) {
 }
 if ($dailyDigestEnabled) {
     Write-JobLog "Observability daily_digest=ON send_at_hour=$dailyDigestSendHour channels='$($dailyDigestChannels -join ",")'"
+}
+if ($weeklyDigestEnabled) {
+    Write-JobLog "Observability weekly_digest=ON send_weekday=$weeklyDigestSendWeekday send_at_hour=$weeklyDigestSendHour window_days=$weeklyDigestWindowDays channels='$($weeklyDigestChannels -join ",")'"
 }
 Clear-OrphanLock -LockPath $mainLockPath
 Invoke-DailySummaryBackfill
@@ -1127,6 +1252,7 @@ if ($dailySummaryEnabled) {
 $todayKey = (Get-Date).ToString("yyyy-MM-dd")
 $digestSummary = if ($todayKey -eq $reportDayKey) { $dailySummaryForReportDay } else { $null }
 Send-DailyDigestIfDue -SummaryForToday $digestSummary
+Send-WeeklyDigestIfDue
 
 $jobState = Read-JsonFile -Path $jobStatePath
 $previousStreak = 0

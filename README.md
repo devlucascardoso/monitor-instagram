@@ -1,4 +1,4 @@
-# monitor-instagram (stories-only)
+﻿# monitor-instagram (stories-only)
 
 Automacao focada em **nao perder stories** de perfis selecionados, com dedupe, retry, lock de execucao, relatorios e agendamento no Windows.
 
@@ -42,10 +42,19 @@ Copy-Item .\config.example.json .\config.json
 ```
 
 Edite `config.json` com os perfis monitorados.
+
 Campos uteis para alertas:
 
 - `alerts.language`: `pt-BR` (default) ou `en-US`
 - `alerts.include_debug`: adiciona `reason/severity` na mensagem quando `true`
+- `alerts.quiet_hours`: silencia severidades nao-criticas em janela configurada
+- `alerts.channels.telegram.min_severity`: severidade minima do Telegram (default `warning`)
+- `alerts.channels.smtp.min_severity`: severidade minima do SMTP (default `critical`)
+
+Campos uteis de observabilidade:
+
+- `observability.daily_digest`: resumo diario
+- `observability.weekly_digest`: resumo semanal (tendencia + uso de disco)
 
 2. Variaveis opcionais (`.env`):
 
@@ -71,6 +80,13 @@ Via wrapper (recomendado para operacao):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
+```
+
+Status rapido (sem abrir logs manualmente):
+
+```powershell
+python -m instagram_downloader status
+python -m instagram_downloader status --json
 ```
 
 ## Agendamento (Task Scheduler)
@@ -151,19 +167,22 @@ Eventos monitorados:
 - Status critico por perfil (`not_found_confirmed` ou `provider_issue`) -> `PROFILE_STATUS_CRITICO`
 - Streak de `extracted=0` atingiu limite -> `ZERO_EXTRACTED_CONSECUTIVO`
 
-Severidade e estilo:
-
-- `critical` -> `❌` (titulo)
-- `warning` -> `⚠️` (titulo)
-- `info` -> `✅` (titulo)
-- Digest diario -> `📊` (titulo)
-
 Template de alerta:
 
 - Titulo com severidade
 - `Impacto`
-- `Acao`
+- `Proxima acao`
 - `Detalhe`
+
+Politicas de entrega:
+
+- `quiet_hours` para suprimir severidade configurada durante a janela
+- filtro por canal via `alerts.channels.<canal>.min_severity`
+
+Digests:
+
+- `daily_digest`: resumo diario
+- `weekly_digest`: resumo semanal com tendencia de novos/falhas e uso de disco
 
 ## Troubleshooting rapido
 
@@ -212,7 +231,7 @@ powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -B
 - `reporting.py`: logs e relatorios
 - `scripts/windows/run_stories_job.ps1`: implementacao operacional (retry/alerta/heartbeat)
 - `scripts/windows/register_stories_task.ps1`: implementacao de provisionamento do Task Scheduler
-- `scripts/windows/observability.ps1`: resumo diario/digest
+- `scripts/windows/observability.ps1`: resumo diario/semanal
 - `run_stories_job.ps1`, `register_stories_task.ps1`, `observability.ps1`: wrappers de compatibilidade na raiz
 
 ## Desenvolvimento
