@@ -189,9 +189,10 @@ powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -B
 - `download.py`: download/retry/validacao de midia
 - `state_store.py`: estado seen + lock
 - `reporting.py`: logs e relatorios
-- `run_stories_job.ps1`: orquestracao operacional (retry/alerta/heartbeat)
-- `register_stories_task.ps1`: provisionamento do Task Scheduler
-- `observability.ps1`: resumo diario/digest
+- `scripts/windows/run_stories_job.ps1`: implementacao operacional (retry/alerta/heartbeat)
+- `scripts/windows/register_stories_task.ps1`: implementacao de provisionamento do Task Scheduler
+- `scripts/windows/observability.ps1`: resumo diario/digest
+- `run_stories_job.ps1`, `register_stories_task.ps1`, `observability.ps1`: wrappers de compatibilidade na raiz
 
 ## Desenvolvimento
 
@@ -218,4 +219,3 @@ Use:
 
 - `config.example.json`
 - `.env.example`
-

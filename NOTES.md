@@ -153,6 +153,16 @@
   - `main.py` (orquestracao da execucao)
 - `instagram_downloader.py` mantido como facade de compatibilidade (`main()` + wrappers legados).
 
+## Organizacao de Scripts (2026-02-24)
+- Scripts PowerShell de implementacao foram agrupados em `scripts/windows/`:
+  - `scripts/windows/run_stories_job.ps1`
+  - `scripts/windows/register_stories_task.ps1`
+  - `scripts/windows/observability.ps1`
+- Mantidos wrappers de compatibilidade na raiz para nao quebrar comandos antigos:
+  - `run_stories_job.ps1`
+  - `register_stories_task.ps1`
+  - `observability.ps1`
+
 ## Classificacao de Status (2026-02-24)
 - Objetivo: remover ambiguidade de `extraidos=0` sem usar precheck externo.
 - `main.py` agora classifica status por provider:

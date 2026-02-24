@@ -46,9 +46,12 @@ def _prepare_project(tmp_path: Path, observability: dict) -> tuple[Path, Path]:
     (project_dir / "runs" / "job_logs").mkdir(parents=True, exist_ok=True)
     (project_dir / "state").mkdir(parents=True, exist_ok=True)
     (project_dir / "downloads").mkdir(parents=True, exist_ok=True)
+    (project_dir / "scripts" / "windows").mkdir(parents=True, exist_ok=True)
 
     shutil.copy2(REPO_ROOT / "run_stories_job.ps1", project_dir / "run_stories_job.ps1")
     shutil.copy2(REPO_ROOT / "observability.ps1", project_dir / "observability.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job.ps1", project_dir / "scripts" / "windows" / "run_stories_job.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability.ps1", project_dir / "scripts" / "windows" / "observability.ps1")
 
     fake_python = _write_fake_python(project_dir)
     _write_config(project_dir, observability=observability)
