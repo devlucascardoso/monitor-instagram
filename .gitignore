@@ -11,12 +11,15 @@ env/
 # Test and tooling caches
 .pytest_cache/
 .mypy_cache/
+htmlcov/
+*.egg-info/
 
 # Local runtime artifacts
 downloads/
 runs/
 state/
 *.log
+desenvolvimento_local/
 
 # Local secrets/config variants
 .env

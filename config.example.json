@@ -1,10 +1,19 @@
 {
-  "profiles": ["example_profile_1", "example_profile_2"],
+  "$schema": "./config.schema.json",
+  "profiles": [
+    "example_profile_1",
+    "example_profile_2"
+  ],
   "output_dir": "./downloads",
   "state_dir": "./state",
   "log_dir": "./runs/logs",
-  "categories": ["stories"],
-  "provider_preference": ["instasaved", "anonyig"],
+  "categories": [
+    "stories"
+  ],
+  "provider_preference": [
+    "instasaved",
+    "anonyig"
+  ],
   "headless": true,
   "timeouts": {
     "page_load_ms": 30000,
@@ -20,7 +29,10 @@
     "daily_summary": {
       "enabled": true,
       "output_dir": "./runs/daily",
-      "formats": ["json", "csv"],
+      "formats": [
+        "json",
+        "csv"
+      ],
       "backfill_on_start": true,
       "backfill_days": 14,
       "only_if_runs_exist": true
@@ -28,14 +40,20 @@
     "daily_digest": {
       "enabled": false,
       "send_at_hour": 22,
-      "send_channels": ["telegram", "smtp"]
+      "send_channels": [
+        "telegram",
+        "smtp"
+      ]
     },
     "weekly_digest": {
       "enabled": false,
       "send_weekday": 0,
       "send_at_hour": 22,
       "window_days": 7,
-      "send_channels": ["telegram", "smtp"]
+      "send_channels": [
+        "telegram",
+        "smtp"
+      ]
     }
   },
   "alerts": {
@@ -45,7 +63,10 @@
       "enabled": false,
       "start_hour": 23,
       "end_hour": 7,
-      "silence_severities": ["warning", "info"]
+      "silence_severities": [
+        "warning",
+        "info"
+      ]
     },
     "channels": {
       "telegram": {

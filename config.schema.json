@@ -1,0 +1,362 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://github.com/devlucascardoso/monitor-instagram/config.schema.json",
+    "title": "monitor-instagram configuration",
+    "description": "Configuration file for monitor-instagram stories downloader.",
+    "type": "object",
+    "required": [
+        "profiles",
+        "categories"
+    ],
+    "properties": {
+        "profiles": {
+            "type": "array",
+            "description": "Instagram usernames to monitor.",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            },
+            "minItems": 1,
+            "examples": [
+                [
+                    "user1",
+                    "user2"
+                ]
+            ]
+        },
+        "output_dir": {
+            "type": "string",
+            "description": "Directory for downloaded media files.",
+            "default": "./downloads"
+        },
+        "state_dir": {
+            "type": "string",
+            "description": "Directory for seen state and lock files.",
+            "default": "./state"
+        },
+        "log_dir": {
+            "type": "string",
+            "description": "Directory for run logs and JSON reports.",
+            "default": "./runs/logs"
+        },
+        "categories": {
+            "type": "array",
+            "description": "Content categories to download. Currently only 'stories' is active.",
+            "items": {
+                "type": "string",
+                "enum": [
+                    "stories",
+                    "posts",
+                    "highlights",
+                    "reels"
+                ]
+            },
+            "default": [
+                "stories"
+            ]
+        },
+        "provider_preference": {
+            "type": "array",
+            "description": "Ordered list of extraction providers to try.",
+            "items": {
+                "type": "string",
+                "enum": [
+                    "instasaved",
+                    "anonyig"
+                ]
+            },
+            "default": [
+                "instasaved",
+                "anonyig"
+            ]
+        },
+        "headless": {
+            "type": "boolean",
+            "description": "Run browser in headless mode (no visible window).",
+            "default": true
+        },
+        "timeouts": {
+            "type": "object",
+            "description": "Timeout and retry settings.",
+            "properties": {
+                "page_load_ms": {
+                    "type": "integer",
+                    "description": "Max time to load a page (ms).",
+                    "default": 30000,
+                    "minimum": 5000
+                },
+                "download_ms": {
+                    "type": "integer",
+                    "description": "Max time to download a single media file (ms).",
+                    "default": 30000,
+                    "minimum": 5000
+                },
+                "download_retries": {
+                    "type": "integer",
+                    "description": "Max retry attempts per download.",
+                    "default": 4,
+                    "minimum": 0
+                },
+                "extract_retries": {
+                    "type": "integer",
+                    "description": "Max retry attempts per provider extraction.",
+                    "default": 2,
+                    "minimum": 0
+                }
+            },
+            "additionalProperties": false
+        },
+        "operational": {
+            "type": "object",
+            "description": "Operational safety settings.",
+            "properties": {
+                "lock_file": {
+                    "type": "string",
+                    "description": "Lock file name to prevent concurrent runs.",
+                    "default": ".stories_downloader.lock"
+                },
+                "lock_stale_minutes": {
+                    "type": "integer",
+                    "description": "Auto-clean lock files older than this (minutes).",
+                    "default": 180,
+                    "minimum": 1
+                }
+            },
+            "additionalProperties": false
+        },
+        "observability": {
+            "type": "object",
+            "description": "Observability and reporting settings.",
+            "properties": {
+                "daily_summary": {
+                    "type": "object",
+                    "description": "Local daily summary generation.",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "default": true
+                        },
+                        "output_dir": {
+                            "type": "string",
+                            "default": "./runs/daily"
+                        },
+                        "formats": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": [
+                                    "json",
+                                    "csv"
+                                ]
+                            },
+                            "default": [
+                                "json",
+                                "csv"
+                            ]
+                        },
+                        "backfill_on_start": {
+                            "type": "boolean",
+                            "default": true
+                        },
+                        "backfill_days": {
+                            "type": "integer",
+                            "default": 14,
+                            "minimum": 1
+                        },
+                        "only_if_runs_exist": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "daily_digest": {
+                    "type": "object",
+                    "description": "Daily digest notification.",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "default": false
+                        },
+                        "send_at_hour": {
+                            "type": "integer",
+                            "description": "Hour (0-23) to send the daily digest.",
+                            "default": 22,
+                            "minimum": 0,
+                            "maximum": 23
+                        },
+                        "send_channels": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": [
+                                    "telegram",
+                                    "smtp"
+                                ]
+                            },
+                            "default": [
+                                "telegram",
+                                "smtp"
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "weekly_digest": {
+                    "type": "object",
+                    "description": "Weekly digest notification with trends.",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "default": false
+                        },
+                        "send_weekday": {
+                            "type": "integer",
+                            "description": "Day of week to send: 0=Sunday, 1=Monday, ..., 6=Saturday.",
+                            "default": 0,
+                            "minimum": 0,
+                            "maximum": 6
+                        },
+                        "send_at_hour": {
+                            "type": "integer",
+                            "description": "Hour (0-23) to send the weekly digest.",
+                            "default": 22,
+                            "minimum": 0,
+                            "maximum": 23
+                        },
+                        "window_days": {
+                            "type": "integer",
+                            "description": "Number of days to include in the weekly trend.",
+                            "default": 7,
+                            "minimum": 1,
+                            "maximum": 28
+                        },
+                        "send_channels": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": [
+                                    "telegram",
+                                    "smtp"
+                                ]
+                            },
+                            "default": [
+                                "telegram",
+                                "smtp"
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        },
+        "alerts": {
+            "type": "object",
+            "description": "Alert notification settings.",
+            "properties": {
+                "language": {
+                    "type": "string",
+                    "description": "Alert message language.",
+                    "enum": [
+                        "pt-BR",
+                        "en-US"
+                    ],
+                    "default": "pt-BR"
+                },
+                "include_debug": {
+                    "type": "boolean",
+                    "description": "Include reason/severity in alert messages for debugging.",
+                    "default": false
+                },
+                "quiet_hours": {
+                    "type": "object",
+                    "description": "Suppress non-critical alerts during a time window.",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "default": false
+                        },
+                        "start_hour": {
+                            "type": "integer",
+                            "description": "Start of quiet window (0-23).",
+                            "default": 23,
+                            "minimum": 0,
+                            "maximum": 23
+                        },
+                        "end_hour": {
+                            "type": "integer",
+                            "description": "End of quiet window (0-23). Wraps around midnight.",
+                            "default": 7,
+                            "minimum": 0,
+                            "maximum": 23
+                        },
+                        "silence_severities": {
+                            "type": "array",
+                            "description": "Severities to silence during quiet hours.",
+                            "items": {
+                                "type": "string",
+                                "enum": [
+                                    "info",
+                                    "warning",
+                                    "critical"
+                                ]
+                            },
+                            "default": [
+                                "warning",
+                                "info"
+                            ]
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "channels": {
+                    "type": "object",
+                    "description": "Per-channel delivery settings.",
+                    "properties": {
+                        "telegram": {
+                            "type": "object",
+                            "properties": {
+                                "min_severity": {
+                                    "type": "string",
+                                    "description": "Minimum severity to send via Telegram.",
+                                    "enum": [
+                                        "info",
+                                        "warning",
+                                        "critical"
+                                    ],
+                                    "default": "warning"
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "smtp": {
+                            "type": "object",
+                            "properties": {
+                                "min_severity": {
+                                    "type": "string",
+                                    "description": "Minimum severity to send via SMTP.",
+                                    "enum": [
+                                        "info",
+                                        "warning",
+                                        "critical"
+                                    ],
+                                    "default": "critical"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        }
+    },
+    "additionalProperties": false,
+    "patternProperties": {
+        "^\\$schema$": {
+            "type": "string"
+        }
+    }
+}
