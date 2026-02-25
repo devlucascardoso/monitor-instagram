@@ -1,3 +1,8 @@
+# Load shared helpers if not already available (when called independently of run_stories_job.ps1).
+if (-not (Get-Command Get-ObjectPropertyValue -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot "common.ps1")
+}
+
 function Get-ReportDayKeyFromFileName {
     param([string]$FileName)
 
@@ -555,6 +560,15 @@ function Send-DailyDigestIfDue {
         Get-DailyDigestSubjectLine -DayKey $todayKey
     } else {
         "[stories-job] resumo diario $todayKey"
+    }
+
+    # Save locally for offline viewing (CLI: monitor-instagram digest)
+    $localDigestPath = Join-Path $stateDir "last_daily_digest.txt"
+    try {
+        $digestContent = "Subject: $subject`nDate: $todayKey`nGenerated: $(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')`n`n$body"
+        Set-Content -Path $localDigestPath -Value $digestContent -Encoding UTF8
+    } catch {
+        Write-JobLog "Falha ao salvar digest local em '$localDigestPath': $($_.Exception.Message)" "WARN"
     }
 
     $sent = $false
