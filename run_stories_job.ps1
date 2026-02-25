@@ -1,10 +1,13 @@
+# Backward-compatibility shim.
+# Implementation lives in scripts/windows/run_stories_job.ps1.
 param(
     [string]$ProjectRoot = $PSScriptRoot,
     [string]$PythonExe = "python",
     [string]$EnvFile = ".env",
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
-    [int]$ZeroExtractedConsecutiveAlertThreshold = 3
+    [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
@@ -21,6 +24,7 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
     -EnvFile $EnvFile `
     -MaxAttempts $MaxAttempts `
     -BackoffSeconds $BackoffSeconds `
-    -ZeroExtractedConsecutiveAlertThreshold $ZeroExtractedConsecutiveAlertThreshold
+    -ZeroExtractedConsecutiveAlertThreshold $ZeroExtractedConsecutiveAlertThreshold `
+    -DryRun:$DryRun
 
 exit $LASTEXITCODE

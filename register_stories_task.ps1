@@ -1,3 +1,5 @@
+# Backward-compatibility shim.
+# Implementation lives in scripts/windows/register_stories_task.ps1.
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),

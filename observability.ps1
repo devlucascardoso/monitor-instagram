@@ -1,3 +1,5 @@
+# Backward-compatibility shim.
+# Implementation lives in scripts/windows/observability.ps1.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 

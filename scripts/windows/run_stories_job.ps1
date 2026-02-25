@@ -4,152 +4,15 @@ param(
     [string]$EnvFile = ".env",
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
-    [int]$ZeroExtractedConsecutiveAlertThreshold = 3
+    [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-function Get-ObjectPropertyValue {
-    param(
-        [object]$Object,
-        [string]$Name,
-        [object]$Default = $null
-    )
-
-    if ($null -eq $Object) {
-        return $Default
-    }
-
-    if ($Object -is [System.Collections.IDictionary]) {
-        if ($Object.Contains($Name)) {
-            return $Object[$Name]
-        }
-        return $Default
-    }
-
-    if ($Object.PSObject.Properties.Name -contains $Name) {
-        return $Object.$Name
-    }
-
-    return $Default
-}
-
-function ConvertTo-IntSafe {
-    param(
-        [object]$Value,
-        [int]$Default = 0
-    )
-
-    if ($null -eq $Value) {
-        return $Default
-    }
-
-    try {
-        return [int]$Value
-    } catch {
-        return $Default
-    }
-}
-
-function ConvertTo-BoolSafe {
-    param(
-        [object]$Value,
-        [bool]$Default = $false
-    )
-
-    if ($null -eq $Value) {
-        return $Default
-    }
-
-    if ($Value -is [bool]) {
-        return [bool]$Value
-    }
-
-    $text = [string]$Value
-    if ([string]::IsNullOrWhiteSpace($text)) {
-        return $Default
-    }
-
-    return @("1", "true", "yes", "on") -contains $text.Trim().ToLowerInvariant()
-}
-
-function Normalize-StringArray {
-    param(
-        [object]$Value,
-        [string[]]$Default = @()
-    )
-
-    $items = @()
-    if ($null -eq $Value) {
-        return $Default
-    }
-
-    if ($Value -is [System.Array] -or $Value -is [System.Collections.IList]) {
-        foreach ($entry in $Value) {
-            $text = [string]$entry
-            if ([string]::IsNullOrWhiteSpace($text)) {
-                continue
-            }
-            $normalized = $text.Trim().ToLowerInvariant()
-            if ($items -contains $normalized) {
-                continue
-            }
-            $items += $normalized
-        }
-    } else {
-        $text = [string]$Value
-        if (-not [string]::IsNullOrWhiteSpace($text)) {
-            $items += $text.Trim().ToLowerInvariant()
-        }
-    }
-
-    if ($items.Count -eq 0) {
-        return $Default
-    }
-    return $items
-}
-
-function Normalize-AlertLanguage {
-    param(
-        [object]$Value,
-        [string]$Default = "pt-BR"
-    )
-
-    $raw = [string]$Value
-    if ([string]::IsNullOrWhiteSpace($raw)) {
-        return $Default
-    }
-
-    $normalized = $raw.Trim().ToLowerInvariant()
-    switch ($normalized) {
-        "pt" { return "pt-BR" }
-        "pt-br" { return "pt-BR" }
-        "en" { return "en-US" }
-        "en-us" { return "en-US" }
-        default { return $Default }
-    }
-}
-
-function Normalize-Severity {
-    param(
-        [object]$Value,
-        [string]$Default = "warning"
-    )
-
-    $raw = [string]$Value
-    if ([string]::IsNullOrWhiteSpace($raw)) {
-        return $Default
-    }
-
-    $normalized = $raw.Trim().ToLowerInvariant()
-    switch ($normalized) {
-        "critical" { return "critical" }
-        "warning" { return "warning" }
-        "info" { return "info" }
-        default { return $Default }
-    }
-}
+# Load shared helpers (type conversions, JSON I/O, normalization).
+. (Join-Path $PSScriptRoot "common.ps1")
 
 $resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
 $jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
@@ -434,29 +297,7 @@ function Send-Heartbeat {
     }
 }
 
-function Read-JsonFile {
-    param([string]$Path)
-    if (-not (Test-Path -Path $Path)) {
-        return $null
-    }
-    try {
-        return Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-    } catch {
-        Write-JobLog "Falha ao ler JSON em '$Path': $($_.Exception.Message)" "WARN" | Out-Null
-        return $null
-    }
-}
 
-function Write-JsonFile {
-    param(
-        [string]$Path,
-        [object]$Data
-    )
-    $tmpPath = "$Path.tmp"
-    $json = $Data | ConvertTo-Json -Depth 8
-    Set-Content -Path $tmpPath -Value $json -Encoding UTF8
-    Move-Item -Path $tmpPath -Destination $Path -Force
-}
 
 function Clear-OrphanLock {
     param([string]$LockPath)
@@ -559,18 +400,7 @@ function Get-SeverityRank {
     }
 }
 
-function Get-UnicodeSymbol {
-    param(
-        [int]$CodePoint,
-        [string]$Fallback = ""
-    )
 
-    try {
-        return [char]::ConvertFromUtf32($CodePoint)
-    } catch {
-        return $Fallback
-    }
-}
 
 function Get-SeverityEmoji {
     param([string]$Severity)
@@ -1098,6 +928,13 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         $stderrFile = Join-Path $stateDir ("stories_job_stderr_{0}_{1}.log" -f $PID, $attempt)
         if (Test-Path $stdoutFile) { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue }
         if (Test-Path $stderrFile) { Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue }
+
+        if ($DryRun) {
+            Write-JobLog "[DRY-RUN] Would execute: $PythonExe instagram_downloader.py (working dir: $resolvedProjectRoot)"
+            $finalExitCode = 0
+            $attemptSucceeded = $true
+            break
+        }
 
         $process = Start-Process `
             -FilePath $PythonExe `
