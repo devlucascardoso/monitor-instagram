@@ -1,261 +1,267 @@
-﻿# monitor-instagram (stories-only)
+# monitor-instagram (stories-only)
 
-Automacao focada em **nao perder stories** de perfis selecionados, com dedupe, retry, lock de execucao, relatorios e agendamento no Windows.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Escopo atual
+> 🇧🇷 [Leia em Português](README.pt-BR.md)
 
-- Missao ativa: `stories` apenas.
-- Fluxos de `posts/reels/highlights` estao isolados e fora do caminho principal.
-- Politica de retencao: **append-only** (`downloads` + `seen`).
-  - Nao apaga stories locais automaticamente.
-  - Nao sincroniza exclusao com Instagram.
+Automation focused on **never missing stories** from selected Instagram profiles, with deduplication, retry, execution lock, reports, and Windows scheduling.
 
-## Como funciona (resumo)
+## Current Scope
 
-1. Extrai stories com providers configurados (`instasaved`, `anonyig`).
-2. Dedupe por fingerprint estavel + estado persistido em `state/*_stories_seen.json`.
-3. Baixa apenas midias novas.
-4. Gera log (`runs/logs/stories_run_*.log`) e relatorio JSON (`runs/logs/stories_run_*.json`).
-5. Wrapper (`run_stories_job.ps1`) aplica retry/backoff, alertas e heartbeat opcional.
+- Active mission: `stories` only.
+- `posts/reels/highlights` workflows are isolated and disabled.
+- Retention policy: **append-only** (`downloads` + `seen`).
+  - Does not automatically delete local stories.
+  - Does not sync deletions with Instagram.
 
-## Requisitos
+## How It Works (Overview)
 
-- Windows + PowerShell
-- Python 3.12+ (recomendado)
-- Dependencias em `requirements.txt`
+1. Extracts stories using configured providers (`instasaved`, `anonyig`).
+2. Deduplicates via stable fingerprint + persisted state in `state/*_stories_seen.json`.
+3. Downloads only new media.
+4. Generates log (`runs/logs/stories_run_*.log`) and JSON report (`runs/logs/stories_run_*.json`).
+5. Wrapper (`run_stories_job.ps1`) adds retry/backoff, alerts, and optional heartbeat.
 
-Instalacao:
+## Requirements
+
+- **Windows** + PowerShell (scheduling and operational wrapper)
+- Python 3.12+ (recommended)
+- Dependencies in `requirements.txt`
+
+> **Note:** The Python runtime (`main.py`, `cli.py`, `status.py`) is cross-platform. The PowerShell wrapper scripts (`run_stories_job.ps1`, `register_stories_task.ps1`) are Windows-only. On Linux/macOS, you can run the Python runtime directly or use cron for scheduling.
+
+### Installation
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+playwright install chromium
+```
+
+Or without editable install:
+
+```powershell
 pip install -r requirements.txt
 playwright install chromium
 ```
 
-## Setup local
+## Local Setup
 
-1. Config de runtime:
+1. **Runtime config:**
 
 ```powershell
 Copy-Item .\config.example.json .\config.json
 ```
 
-Edite `config.json` com os perfis monitorados.
+Edit `config.json` with the profiles you want to monitor.
 
-Campos uteis para alertas:
+**Minimal config** (everything else has sensible defaults):
 
-- `alerts.language`: `pt-BR` (default) ou `en-US`
-- `alerts.include_debug`: adiciona `reason/severity` na mensagem quando `true`
-- `alerts.quiet_hours`: silencia severidades nao-criticas em janela configurada
-- `alerts.channels.telegram.min_severity`: severidade minima do Telegram (default `warning`)
-- `alerts.channels.smtp.min_severity`: severidade minima do SMTP (default `critical`)
+```json
+{
+  "$schema": "./config.schema.json",
+  "profiles": ["some_username"],
+  "categories": ["stories"]
+}
+```
 
-Campos uteis de observabilidade:
+> **Tip:** The `$schema` property enables auto-complete and validation in VS Code and other editors. See `config.example.json` for a full example with all options.
 
-- `observability.daily_digest`: resumo diario
-- `observability.weekly_digest`: resumo semanal (tendencia + uso de disco)
+Key alert settings:
 
-2. Variaveis opcionais (`.env`):
+- `alerts.language`: `pt-BR` (default) or `en-US`
+- `alerts.include_debug`: adds `reason/severity` to messages when `true`
+- `alerts.quiet_hours`: silences non-critical severities during configured window
+- `alerts.channels.telegram.min_severity`: minimum severity for Telegram (default `warning`)
+- `alerts.channels.smtp.min_severity`: minimum severity for SMTP (default `critical`)
+
+Key observability settings:
+
+- `observability.daily_digest`: daily summary
+- `observability.weekly_digest`: weekly summary (trends + disk usage)
+
+2. **Optional variables (`.env`):**
 
 ```powershell
 Copy-Item .\.env.example .\.env
 ```
 
-Preencha apenas o que usar:
+Fill in only what you use:
 
-- Heartbeat: `HEARTBEAT_URL` (+ `HEARTBEAT_SEND_START` opcional)
+- Heartbeat: `HEARTBEAT_URL` (+ `HEARTBEAT_SEND_START` optional)
 - Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
 - SMTP: `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, etc.
 
-## Execucao manual
+## Usage
 
-Direto no runtime Python:
+Direct Python execution:
 
 ```powershell
 python instagram_downloader.py
 ```
 
-Via wrapper (recomendado para operacao):
+Via wrapper (recommended for operations):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
 ```
 
-Status rapido (sem abrir logs manualmente):
+Quick status check (no need to open logs):
 
 ```powershell
 python -m instagram_downloader status
 python -m instagram_downloader status --json
 ```
 
-## Agendamento (Task Scheduler)
+## Scheduling (Task Scheduler)
 
-Registrar task 2x/dia (default: 10:00 e 22:00) + logon:
+Register task 2x/day (default: 10:00 and 22:00) + logon:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force
 ```
 
-Registrar task horaria (ex.: a cada 1h) + logon:
+Register hourly task (e.g. every 1h) + logon:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
 ```
 
-Registrar sem trigger de logon:
+Register without logon trigger:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -AddLogonTrigger:$false -Force
 ```
 
-### Parametros principais (`register_stories_task.ps1`)
+### Key Parameters (`register_stories_task.ps1`)
 
-- `-TaskName` (default `MonitorInstagramStories`)
-- `-WrapperPath` (default `.\run_stories_job.ps1`)
-- `-Schedule` (`TwiceDaily|Hourly`)
-- `-AtTimes` (ex.: `10:00,22:00`, usado em `TwiceDaily`)
-- `-HourlyIntervalHours` (1..23, usado em `Hourly`)
-- `-AddLogonTrigger` (`$true/$false`)
-- `-WakeToRun` (switch)
-- `-Force` (sobrescreve task existente)
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `-TaskName` | `MonitorInstagramStories` | Task name in Windows |
+| `-Schedule` | `TwiceDaily` | `TwiceDaily` or `Hourly` |
+| `-AtTimes` | `10:00,22:00` | Times for `TwiceDaily` |
+| `-HourlyIntervalHours` | `1` | Interval (1-23) for `Hourly` |
+| `-AddLogonTrigger` | `$true` | Run at logon |
+| `-WakeToRun` | off | Wake computer to run |
+| `-Force` | off | Overwrite existing task |
 
-## Observabilidade e status
+## Observability & Status
 
-### Relatorio por run
+### Per-run report
 
-Arquivo: `runs/logs/stories_run_YYYYMMDD_HHMMSS.json`
+File: `runs/logs/stories_run_YYYYMMDD_HHMMSS.json`
 
-Inclui:
+Includes totals (`extracted`, `downloaded`, `skipped_seen`, `failed_downloads`), `profile_status_counts`, and per-profile details with `provider_statuses`.
 
-- Totais (`extracted`, `downloaded`, `skipped_seen`, `failed_downloads`)
-- `profile_status_counts`
-- Por perfil:
-  - `profile_status`
-  - `provider_statuses`
-  - `extractor_errors`
+### Provider status values
 
-### Status por provider
+`ok` · `no_stories` · `not_found` · `timeout` · `blocked` · `provider_error` · `unknown`
 
-- `ok`
-- `no_stories`
-- `not_found`
-- `timeout`
-- `blocked`
-- `provider_error`
-- `unknown`
+### Profile status values
 
-### Status final por perfil
+`ok` · `no_stories` · `not_found_confirmed` · `provider_issue` · `inconclusive` · `unknown`
 
-- `ok`
-- `no_stories`
-- `not_found_confirmed`
-- `provider_issue`
-- `inconclusive`
-- `unknown`
+## Operational Alerts (Wrapper)
 
-## Alertas operacionais (wrapper)
+`run_stories_job.ps1` aggregates alerts per run and sends a single message (Telegram/SMTP).
 
-`run_stories_job.ps1` agrega alertas por execucao e envia uma mensagem unica (Telegram/SMTP).
-As chaves internas continuam em ingles (`reason`, `profile_status`), mas a mensagem final respeita `alerts.language`.
+Monitored events:
 
-Eventos monitorados:
+| Event | Trigger | Severity |
+|-------|---------|----------|
+| `FALHA_EXECUCAO` | exit code ≠ 0 | critical |
+| `RELATORIO_AUSENTE` | Missing report file | critical |
+| `RELATORIO_INVALIDO` | Unreadable report | critical |
+| `DOWNLOADS_COM_FALHA` | `failed_downloads > 0` | warning |
+| `PROFILE_STATUS_CRITICO` | `not_found_confirmed` or `provider_issue` | warning |
+| `ZERO_EXTRACTED_CONSECUTIVO` | Streak hit threshold | warning |
 
-- Falha de execucao (`exit code != 0`) -> `FALHA_EXECUCAO`
-- Relatorio ausente/invalido -> `RELATORIO_AUSENTE` / `RELATORIO_INVALIDO`
-- `failed_downloads > 0` -> `DOWNLOADS_COM_FALHA`
-- Status critico por perfil (`not_found_confirmed` ou `provider_issue`) -> `PROFILE_STATUS_CRITICO`
-- Streak de `extracted=0` atingiu limite -> `ZERO_EXTRACTED_CONSECUTIVO`
+Delivery policies:
 
-Template de alerta:
-
-- Titulo com severidade
-- `Impacto`
-- `Proxima acao`
-- `Detalhe`
-
-Politicas de entrega:
-
-- `quiet_hours` para suprimir severidade configurada durante a janela
-- filtro por canal via `alerts.channels.<canal>.min_severity`
+- `quiet_hours` to suppress configured severities during a time window
+- Per-channel filter via `alerts.channels.<channel>.min_severity`
 
 Digests:
 
-- `daily_digest`: resumo diario
-- `weekly_digest`: resumo semanal com tendencia de novos/falhas e uso de disco
+- `daily_digest`: daily summary with per-profile ranking
+- `weekly_digest`: weekly trend with new/failed counts and disk usage
 
-## Troubleshooting rapido
+## Troubleshooting
 
-### 1) Muitos `502` em download
+### 1) Many `502` on download
 
-- O runtime ja faz retry/backoff no download.
-- O wrapper tambem faz retry da execucao completa.
-- Verifique no job log:
-  - `runs/job_logs/stories_job_YYYYMMDD.log`
-- Se recorrente, mantenha provider fallback ativo em `provider_preference`.
+- The runtime already applies retry/backoff on downloads.
+- The wrapper also retries the full execution.
+- Check the job log: `runs/job_logs/stories_job_YYYYMMDD.log`
+- If recurring, keep provider fallback active in `provider_preference`.
 
-### 2) `extraidos=0` com stories visiveis
+### 2) `extracted=0` with visible stories
 
-- Verifique `profile_status` e `provider_statuses` no JSON da run.
-- Interpretacao rapida:
-  - `no_stories`: providers nao viram stories
-  - `provider_issue`: falha tecnica em todos providers
-  - `not_found_confirmed`: username possivelmente incorreto/inexistente
-  - `inconclusive`: resultados mistos
+- Check `profile_status` and `provider_statuses` in the run JSON.
+- Quick interpretation:
+  - `no_stories`: providers saw no stories
+  - `provider_issue`: technical failure on all providers
+  - `not_found_confirmed`: username likely incorrect/nonexistent
+  - `inconclusive`: mixed results
 
-### 3) Lock orfao
+### 3) Orphan lock
 
-- O wrapper tenta limpar lock orfao automaticamente antes da execucao.
-- Arquivo de lock default: `state/.stories_downloader.lock`
-- Mensagens no log:
-  - `Lock orfao removido`
-  - `Lock ativo detectado`
+- The wrapper auto-cleans orphan locks before execution.
+- Default lock file: `state/.stories_downloader.lock`
 
-### 4) Retries do job
+### 4) Job retries
 
-- Defaults do wrapper:
-  - `MaxAttempts=3`
-  - `BackoffSeconds=30,90`
-- Exemplo custom:
+- Wrapper defaults: `MaxAttempts=3`, `BackoffSeconds=30,90`
+- Custom example:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
 ```
 
-## Estrutura relevante
+## Project Structure
 
-- `main.py`: orquestracao do runtime stories
-- `extractors/`: providers + normalizacao
-- `download.py`: download/retry/validacao de midia
-- `state_store.py`: estado seen + lock
-- `reporting.py`: logs e relatorios
-- `scripts/windows/run_stories_job.ps1`: implementacao operacional (retry/alerta/heartbeat)
-- `scripts/windows/register_stories_task.ps1`: implementacao de provisionamento do Task Scheduler
-- `scripts/windows/observability.ps1`: resumo diario/semanal
-- `run_stories_job.ps1`, `register_stories_task.ps1`, `observability.ps1`: wrappers de compatibilidade na raiz
+| File/Directory | Purpose |
+|----------------|---------|
+| `main.py` | Stories runtime orchestration |
+| `cli.py` | CLI entry point (`run`, `status`) |
+| `status.py` | Operational health snapshot |
+| `alerts.py` | Alert decision rules (severity, quiet hours, i18n) |
+| `config_runtime.py` | Config loading and validation |
+| `extractors/` | Providers + normalization |
+| `download.py` | Download/retry/validation |
+| `state_store.py` | Seen state + lock |
+| `reporting.py` | Logs and reports |
+| `scripts/windows/` | PowerShell operational scripts |
+| `docs/ARCHITECTURE.md` | Internal design decisions and changelog |
 
-## Desenvolvimento
+## Development
 
-Executar testes:
+Run tests:
 
 ```powershell
 python -m pytest -q
 ```
 
-Smoke tests de provider sao opt-in:
+Provider smoke tests are opt-in:
 
 - `RUN_SMOKE=1` (anonyig)
 - `RUN_SMOKE_INSTASAVED=1` (instasaved)
 
-## Seguranca de versionamento
+## Contributing
 
-Arquivos locais/sensiveis nao devem ir para o git:
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and contribution guidelines.
+
+## Versioning Safety
+
+Local/sensitive files must not be committed:
 
 - `config.json`
 - `.env`
 - `downloads/`, `runs/`, `state/`
 
-Use:
+Use `config.example.json` and `.env.example` as templates.
 
-- `config.example.json`
-- `.env.example`
+## License
+
+[MIT](LICENSE)
