@@ -45,76 +45,80 @@ def normalize_provider_preference(value: object) -> List[str]:
     return out
 
 
+DEFAULT_CONFIG: dict = {
+    "profiles": [],
+    "output_dir": "./downloads",
+    "state_dir": "./state",
+    "log_dir": "./runs/logs",
+    "categories": [MISSION_CATEGORY],
+    "provider_preference": ["instasaved", "anonyig"],
+    "headless": True,
+    "timeouts": {
+        "page_load_ms": 30000,
+        "download_ms": 30000,
+        "download_retries": 4,
+        "extract_retries": 2,
+    },
+    "operational": {
+        "lock_file": ".stories_downloader.lock",
+        "lock_stale_minutes": 180,
+    },
+    "observability": {
+        "daily_summary": {
+            "enabled": True,
+            "output_dir": "./runs/daily",
+            "formats": ["json", "csv"],
+            "backfill_on_start": True,
+            "backfill_days": 14,
+            "only_if_runs_exist": True,
+        },
+        "daily_digest": {
+            "enabled": False,
+            "send_at_hour": 22,
+            "send_channels": ["telegram", "smtp"],
+        },
+        "weekly_digest": {
+            "enabled": False,
+            "send_weekday": 0,
+            "send_at_hour": 22,
+            "window_days": 7,
+            "send_channels": ["telegram", "smtp"],
+        },
+    },
+    "alerts": {
+        "language": "pt-BR",
+        "include_debug": False,
+        "quiet_hours": {
+            "enabled": False,
+            "start_hour": 23,
+            "end_hour": 7,
+            "silence_severities": ["warning", "info"],
+        },
+        "channels": {
+            "telegram": {"min_severity": "warning"},
+            "smtp": {"min_severity": "critical"},
+        },
+    },
+}
+
+
+def _deep_merge_defaults(user: dict, defaults: dict) -> dict:
+    """Recursively merge *defaults* into *user* without overwriting existing values."""
+    merged = dict(defaults)
+    for key, value in user.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _deep_merge_defaults(value, merged[key])
+        else:
+            merged[key] = value
+    return merged
+
+
 def load_config(path: str | os.PathLike = "config.json") -> dict:
     config_path = Path(path)
     with config_path.open("r", encoding="utf-8") as file:
         cfg = json.load(file)
 
-    cfg.setdefault("profiles", [])
-    cfg.setdefault("output_dir", "./downloads")
-    cfg.setdefault("state_dir", "./state")
-    cfg.setdefault("log_dir", "./runs/logs")
-    cfg.setdefault("categories", [MISSION_CATEGORY])
-    cfg.setdefault("provider_preference", ["instasaved", "anonyig"])
-    cfg.setdefault("headless", True)
-    cfg.setdefault(
-        "timeouts",
-        {
-            "page_load_ms": 30000,
-            "download_ms": 30000,
-            "download_retries": 4,
-            "extract_retries": 2,
-        },
-    )
-    cfg.setdefault(
-        "operational",
-        {
-            "lock_file": ".stories_downloader.lock",
-            "lock_stale_minutes": 180,
-        },
-    )
-    cfg.setdefault(
-        "observability",
-        {
-            "daily_summary": {
-                "enabled": True,
-                "output_dir": "./runs/daily",
-                "formats": ["json", "csv"],
-                "backfill_on_start": True,
-                "backfill_days": 14,
-                "only_if_runs_exist": True,
-            },
-            "daily_digest": {
-                "enabled": False,
-                "send_at_hour": 22,
-                "send_channels": ["telegram", "smtp"],
-            },
-            "weekly_digest": {
-                "enabled": False,
-                "send_weekday": 0,
-                "send_at_hour": 22,
-                "window_days": 7,
-                "send_channels": ["telegram", "smtp"],
-            },
-        },
-    )
-    cfg.setdefault(
-        "alerts",
-        {
-            "language": "pt-BR",
-            "include_debug": False,
-            "quiet_hours": {
-                "enabled": False,
-                "start_hour": 23,
-                "end_hour": 7,
-                "silence_severities": ["warning", "info"],
-            },
-            "channels": {
-                "telegram": {"min_severity": "warning"},
-                "smtp": {"min_severity": "critical"},
-            },
-        },
-    )
+    cfg = _deep_merge_defaults(cfg, DEFAULT_CONFIG)
 
     cfg["categories"] = normalize_categories(cfg["categories"])
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
@@ -124,26 +128,15 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
 
     if not isinstance(cfg.get("timeouts"), dict):
         raise ValueError("timeouts deve ser um objeto (dict) no config.json")
-    cfg["timeouts"].setdefault("download_retries", 4)
-    cfg["timeouts"].setdefault("extract_retries", 2)
 
     if not isinstance(cfg.get("operational"), dict):
         raise ValueError("operational deve ser um objeto (dict) no config.json")
-    cfg["operational"].setdefault("lock_file", ".stories_downloader.lock")
-    cfg["operational"].setdefault("lock_stale_minutes", 180)
 
     if not isinstance(cfg.get("observability"), dict):
         raise ValueError("observability deve ser um objeto (dict) no config.json")
-    cfg["observability"].setdefault("daily_summary", {})
-    cfg["observability"].setdefault("daily_digest", {})
-    cfg["observability"].setdefault("weekly_digest", {})
 
     if not isinstance(cfg.get("alerts"), dict):
         raise ValueError("alerts deve ser um objeto (dict) no config.json")
-    cfg["alerts"].setdefault("language", "pt-BR")
-    cfg["alerts"].setdefault("include_debug", False)
-    cfg["alerts"].setdefault("quiet_hours", {})
-    cfg["alerts"].setdefault("channels", {})
 
     return cfg
 

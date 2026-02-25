@@ -128,6 +128,139 @@ def extract_story_items(
     return _dedupe_items(all_items), provider_counts, extractor_errors, provider_statuses
 
 
+def _process_profile(
+    *,
+    username: str,
+    cfg: dict,
+    providers: List[str],
+    state_dir: Path,
+    output_dir: Path,
+    timeout_ms: int,
+    download_timeout_s: int,
+    download_retries: int,
+    extract_retries: int,
+) -> ProfileRunStats:
+    """Extract, deduplicate, and download stories for a single profile."""
+    clean_username = _sanitize_username(username)
+    stats = ProfileRunStats(username=clean_username, started_at=utc_now_iso())
+    seen_path = state_dir / f"{clean_username}_{MISSION_CATEGORY}_seen.json"
+    seen = load_seen_keys(seen_path)
+
+    extracted_items, provider_counts, extractor_errors, provider_statuses = extract_story_items(
+        username=clean_username,
+        headless=bool(cfg.get("headless", True)),
+        timeout_ms=timeout_ms,
+        providers=providers,
+        extract_retries=extract_retries,
+    )
+
+    stats.providers = provider_counts
+    stats.provider_statuses = provider_statuses
+    stats.extractor_errors = extractor_errors
+    stats.extracted = len(extracted_items)
+    stats.profile_status = _resolve_profile_status(
+        extracted_count=stats.extracted,
+        provider_statuses=provider_statuses,
+    )
+    stats.provider_outcomes = {}
+
+    for item in extracted_items:
+        provider_name = str(item.get("provider", "unknown")).strip().lower()
+        if not provider_name:
+            provider_name = "unknown"
+        provider_metrics = stats.provider_outcomes.setdefault(
+            provider_name,
+            {
+                "extracted": 0,
+                "downloaded": 0,
+                "skipped_seen": 0,
+                "failed_downloads": 0,
+            },
+        )
+        provider_metrics["extracted"] += 1
+
+        media_url = item.get("download_url")
+        if not isinstance(media_url, str) or not media_url:
+            continue
+
+        fingerprints = _build_candidate_fingerprints(item, media_url)
+        if not fingerprints:
+            continue
+        dedupe_keys = [
+            build_dedupe_key(
+                category=MISSION_CATEGORY,
+                username=clean_username,
+                media_fingerprint=fingerprint,
+            )
+            for fingerprint in fingerprints
+        ]
+        if any(key in seen for key in dedupe_keys):
+            stats.skipped_seen += 1
+            provider_metrics["skipped_seen"] += 1
+            continue
+
+        now = datetime.now()
+        day_folder = output_dir / clean_username / MISSION_CATEGORY / now.strftime("%Y-%m-%d")
+        timestamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
+        ext = guess_extension(media_url, str(item.get("media_type", "")))
+        filename = f"{clean_username}_{MISSION_CATEGORY}_{timestamp}{ext}"
+
+        ok = download_file(
+            media_url,
+            str(day_folder),
+            filename,
+            timeout_s=download_timeout_s,
+            retries=download_retries,
+        )
+        if ok:
+            for key in dedupe_keys:
+                seen.add(key)
+            stats.downloaded += 1
+            provider_metrics["downloaded"] += 1
+        else:
+            stats.failed_downloads += 1
+            provider_metrics["failed_downloads"] += 1
+
+    save_seen_keys(seen_path, seen)
+    stats.finished_at = utc_now_iso()
+    return stats
+
+
+def _build_run_report(
+    *,
+    run_id: str,
+    run_started: str,
+    run_finished: str,
+    profile_stats: List[ProfileRunStats],
+    providers: List[str],
+    log_file: Path | str,
+) -> dict:
+    """Assemble the run report dict from aggregated profile stats."""
+    total_extracted = sum(item.extracted for item in profile_stats)
+    total_downloaded = sum(item.downloaded for item in profile_stats)
+    total_skipped = sum(item.skipped_seen for item in profile_stats)
+    total_failed = sum(item.failed_downloads for item in profile_stats)
+    profile_status_counts = _build_profile_status_counts(profile_stats)
+
+    return {
+        "run_id": run_id,
+        "started_at": run_started,
+        "finished_at": run_finished,
+        "mission_category": MISSION_CATEGORY,
+        "profiles": [asdict(item) for item in profile_stats],
+        "totals": {
+            "profiles": len(profile_stats),
+            "extracted": total_extracted,
+            "downloaded": total_downloaded,
+            "skipped_seen": total_skipped,
+            "failed_downloads": total_failed,
+            "profile_status_counts": profile_status_counts,
+        },
+        "providers": providers,
+        "log_file": str(log_file),
+    }
+
+
 def main() -> int:
     cfg = load_config("config.json")
     ensure_project_dirs(cfg)
@@ -166,92 +299,22 @@ def main() -> int:
                     LOGGER.error("Username invalido no config: %r", username)
                     continue
 
-                stats = ProfileRunStats(username=clean_username, started_at=utc_now_iso())
-                seen_path = state_dir / f"{clean_username}_{MISSION_CATEGORY}_seen.json"
-                seen = load_seen_keys(seen_path)
-
-                extracted_items, provider_counts, extractor_errors, provider_statuses = extract_story_items(
-                    username=clean_username,
-                    headless=bool(cfg.get("headless", True)),
-                    timeout_ms=timeout_ms,
+                stats = _process_profile(
+                    username=username,
+                    cfg=cfg,
                     providers=providers,
+                    state_dir=state_dir,
+                    output_dir=output_dir,
+                    timeout_ms=timeout_ms,
+                    download_timeout_s=download_timeout_s,
+                    download_retries=download_retries,
                     extract_retries=extract_retries,
                 )
-
-                stats.providers = provider_counts
-                stats.provider_statuses = provider_statuses
-                stats.extractor_errors = extractor_errors
-                stats.extracted = len(extracted_items)
-                stats.profile_status = _resolve_profile_status(
-                    extracted_count=stats.extracted,
-                    provider_statuses=provider_statuses,
-                )
-                stats.provider_outcomes = {}
-
-                for item in extracted_items:
-                    provider_name = str(item.get("provider", "unknown")).strip().lower()
-                    if not provider_name:
-                        provider_name = "unknown"
-                    provider_metrics = stats.provider_outcomes.setdefault(
-                        provider_name,
-                        {
-                            "extracted": 0,
-                            "downloaded": 0,
-                            "skipped_seen": 0,
-                            "failed_downloads": 0,
-                        },
-                    )
-                    provider_metrics["extracted"] += 1
-
-                    media_url = item.get("download_url")
-                    if not isinstance(media_url, str) or not media_url:
-                        continue
-
-                    fingerprints = _build_candidate_fingerprints(item, media_url)
-                    if not fingerprints:
-                        continue
-                    dedupe_keys = [
-                        build_dedupe_key(
-                            category=MISSION_CATEGORY,
-                            username=clean_username,
-                            media_fingerprint=fingerprint,
-                        )
-                        for fingerprint in fingerprints
-                    ]
-                    if any(key in seen for key in dedupe_keys):
-                        stats.skipped_seen += 1
-                        provider_metrics["skipped_seen"] += 1
-                        continue
-
-                    now = datetime.now()
-                    day_folder = output_dir / clean_username / MISSION_CATEGORY / now.strftime("%Y-%m-%d")
-                    timestamp = now.strftime("%Y-%m-%d_%H-%M-%S-%f")
-                    ext = guess_extension(media_url, str(item.get("media_type", "")))
-                    filename = f"{clean_username}_{MISSION_CATEGORY}_{timestamp}{ext}"
-
-                    ok = download_file(
-                        media_url,
-                        str(day_folder),
-                        filename,
-                        timeout_s=download_timeout_s,
-                        retries=download_retries,
-                    )
-                    if ok:
-                        for key in dedupe_keys:
-                            seen.add(key)
-                        stats.downloaded += 1
-                        provider_metrics["downloaded"] += 1
-                    else:
-                        stats.failed_downloads += 1
-                        provider_metrics["failed_downloads"] += 1
-
-                save_seen_keys(seen_path, seen)
-                stats.finished_at = utc_now_iso()
                 profile_stats.append(stats)
 
                 LOGGER.info(
                     "%s | %s: status=%s extraidos=%s provedores=%s provider_status=%s novos=%s skipped=%s falhas=%s",
-                    clean_username,
+                    stats.username,
                     MISSION_CATEGORY,
                     stats.profile_status,
                     stats.extracted,
@@ -265,30 +328,20 @@ def main() -> int:
         LOGGER.error("Execucao abortada: %s", exc)
         return 2
 
-    total_extracted = sum(item.extracted for item in profile_stats)
-    total_downloaded = sum(item.downloaded for item in profile_stats)
-    total_skipped = sum(item.skipped_seen for item in profile_stats)
-    total_failed = sum(item.failed_downloads for item in profile_stats)
-    profile_status_counts = _build_profile_status_counts(profile_stats)
-
     run_finished = utc_now_iso()
-    report = {
-        "run_id": run_id,
-        "started_at": run_started,
-        "finished_at": run_finished,
-        "mission_category": MISSION_CATEGORY,
-        "profiles": [asdict(item) for item in profile_stats],
-        "totals": {
-            "profiles": len(profile_stats),
-            "extracted": total_extracted,
-            "downloaded": total_downloaded,
-            "skipped_seen": total_skipped,
-            "failed_downloads": total_failed,
-            "profile_status_counts": profile_status_counts,
-        },
-        "providers": providers,
-        "log_file": str(log_file),
-    }
+    report = _build_run_report(
+        run_id=run_id,
+        run_started=run_started,
+        run_finished=run_finished,
+        profile_stats=profile_stats,
+        providers=providers,
+        log_file=log_file,
+    )
+
+    total_extracted = report["totals"]["extracted"]
+    total_downloaded = report["totals"]["downloaded"]
+    total_skipped = report["totals"]["skipped_seen"]
+    total_failed = report["totals"]["failed_downloads"]
 
     report_path = write_run_report(Path(cfg["log_dir"]), report)
     if total_extracted == 0 and cfg["profiles"]:
@@ -308,3 +361,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

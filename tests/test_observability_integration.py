@@ -75,6 +75,7 @@ def _prepare_project(tmp_path: Path, observability: dict, alerts: dict | None = 
     shutil.copy2(REPO_ROOT / "observability.ps1", project_dir / "observability.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job.ps1", project_dir / "scripts" / "windows" / "run_stories_job.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability.ps1", project_dir / "scripts" / "windows" / "observability.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "common.ps1", project_dir / "scripts" / "windows" / "common.ps1")
 
     fake_python = _write_fake_python(project_dir)
     _write_config(project_dir, observability=observability, alerts=alerts)
