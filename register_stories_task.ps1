@@ -23,6 +23,7 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
 & $targetScript `
     -TaskName $TaskName `
     -WrapperPath $WrapperPath `
+    -LauncherPath $LauncherPath `
     -Schedule $Schedule `
     -AtTimes $AtTimes `
     -HourlyIntervalHours $HourlyIntervalHours `
@@ -30,4 +31,4 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
     -WakeToRun:$WakeToRun `
     -Force:$Force
 
-exit $LASTEXITCODE
+exit 0

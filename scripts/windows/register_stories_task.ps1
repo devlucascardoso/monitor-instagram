@@ -1,6 +1,7 @@
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),
+    [string]$LauncherPath = "",
     [ValidateSet("TwiceDaily", "Hourly")]
     [string]$Schedule = "TwiceDaily",
     [string[]]$AtTimes = @("10:00", "22:00"),
@@ -19,6 +20,17 @@ if (-not (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue)) {
 
 if (-not (Test-Path -Path $WrapperPath)) {
     throw "Wrapper nao encontrado: $WrapperPath"
+}
+
+$resolvedWrapperPath = (Resolve-Path -Path $WrapperPath).Path
+$resolvedLauncherPath = ""
+if (-not [string]::IsNullOrWhiteSpace($LauncherPath) -and (Test-Path -LiteralPath $LauncherPath)) {
+    $resolvedLauncherPath = (Resolve-Path -Path $LauncherPath).Path
+} else {
+    $candidateVbs = Join-Path (Split-Path -Path $resolvedWrapperPath -Parent) "run_stories_job_silent.vbs"
+    if (Test-Path -LiteralPath $candidateVbs) {
+        $resolvedLauncherPath = (Resolve-Path -Path $candidateVbs).Path
+    }
 }
 
 function New-DailyTriggerFromTimeString {
@@ -41,15 +53,23 @@ function New-DailyTriggerFromTimeString {
     return New-ScheduledTaskTrigger -Daily -At $at
 }
 
-$resolvedWrapperPath = (Resolve-Path -Path $WrapperPath).Path
-$powerShellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) {
-    (Get-Command pwsh).Source
+$action = $null
+if ($resolvedLauncherPath) {
+    $wscriptExe = "$env:SystemRoot\System32\wscript.exe"
+    if (-not (Test-Path -LiteralPath $wscriptExe)) {
+        throw "wscript.exe nao encontrado em $wscriptExe"
+    }
+    $arguments = "//b //nologo `"$resolvedLauncherPath`""
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $arguments
 } else {
-    "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $powerShellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) {
+        (Get-Command pwsh).Source
+    } else {
+        "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    }
+    $arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$resolvedWrapperPath`""
+    $action = New-ScheduledTaskAction -Execute $powerShellExe -Argument $arguments
 }
-
-$arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$resolvedWrapperPath`""
-$action = New-ScheduledTaskAction -Execute $powerShellExe -Argument $arguments
 
 $triggers = @()
 $triggerSummary = ""
@@ -88,7 +108,8 @@ $settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
-    -WakeToRun:$WakeToRun
+    -WakeToRun:$WakeToRun `
+    -Hidden
 
 $userId = if ([string]::IsNullOrWhiteSpace($env:USERDOMAIN)) {
     $env:USERNAME
