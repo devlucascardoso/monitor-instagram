@@ -83,6 +83,12 @@ _ALERT_DEFINITIONS: dict[str, dict[str, dict]] = {
             "impact": "Runs consecutivas sem extracao aumentam risco de perda.",
             "action": "Valide saude dos providers/conectividade e ajuste o threshold.",
         },
+        "NOVOS_STORIES": {
+            "severity": "info",
+            "title": "Novos stories baixados",
+            "impact": "Novos stories foram salvos nesta execucao.",
+            "action": "Opcional: revisar a pasta de downloads.",
+        },
     },
     "en-US": {
         "FALHA_EXECUCAO": {
@@ -120,6 +126,12 @@ _ALERT_DEFINITIONS: dict[str, dict[str, dict]] = {
             "title": "Consecutive zero extraction streak",
             "impact": "Repeated zero-extracted runs increase story loss risk.",
             "action": "Validate provider health/connectivity and review threshold.",
+        },
+        "NOVOS_STORIES": {
+            "severity": "info",
+            "title": "New stories downloaded",
+            "impact": "New stories were saved in this run.",
+            "action": "Optional: review the downloads folder.",
         },
     },
 }

@@ -62,6 +62,9 @@ class TestLoadConfigDeepMerge:
         assert result["alerts"]["quiet_hours"]["start_hour"] == 23
         assert result["alerts"]["channels"]["telegram"]["min_severity"] == "warning"
         assert result["alerts"]["channels"]["smtp"]["min_severity"] == "critical"
+        assert result["alerts"]["events"]["new_stories"]["enabled"] is False
+        assert result["alerts"]["events"]["new_stories"]["min_downloaded"] == 1
+        assert result["alerts"]["events"]["new_stories"]["include_profiles"] is True
 
     def test_partial_alerts_fills_nested_defaults(self, tmp_path: Path):
         cfg = _write_config(tmp_path, {

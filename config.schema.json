@@ -185,6 +185,13 @@
                             "minimum": 0,
                             "maximum": 23
                         },
+                        "catchup_days": {
+                            "type": "integer",
+                            "description": "Maximum number of previous days to send missed daily digests for when the host was offline.",
+                            "default": 2,
+                            "minimum": 1,
+                            "maximum": 7
+                        },
                         "send_channels": {
                             "type": "array",
                             "items": {
@@ -342,6 +349,35 @@
                                         "critical"
                                     ],
                                     "default": "critical"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "events": {
+                    "type": "object",
+                    "description": "Per-event alert toggles.",
+                    "properties": {
+                        "new_stories": {
+                            "type": "object",
+                            "properties": {
+                                "enabled": {
+                                    "type": "boolean",
+                                    "description": "Send alert when a run downloads new stories.",
+                                    "default": false
+                                },
+                                "min_downloaded": {
+                                    "type": "integer",
+                                    "description": "Minimum number of downloaded stories to trigger the alert.",
+                                    "default": 1,
+                                    "minimum": 1
+                                },
+                                "include_profiles": {
+                                    "type": "boolean",
+                                    "description": "Include the usernames that had downloads in the alert details.",
+                                    "default": true
                                 }
                             },
                             "additionalProperties": false

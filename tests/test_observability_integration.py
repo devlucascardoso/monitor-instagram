@@ -233,7 +233,7 @@ def test_daily_digest_enabled_without_channels_logs_warning(tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
 
     log_text = _read_latest_job_log_text(project_dir)
-    assert "Resumo diario NAO enviado (canais indisponiveis/falha)." in log_text
+    assert "Resumo diario NAO enviado (canais indisponiveis/falha)" in log_text
     assert not (project_dir / "state" / "stories_daily_digest_state.json").exists()
 
 

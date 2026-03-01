@@ -533,66 +533,95 @@ function Send-DailyDigestIfDue {
     }
 
     $now = Get-Date
-    if ($now.Hour -lt $dailyDigestSendHour) {
-        return
-    }
-
-    $todayKey = $now.ToString("yyyy-MM-dd")
+    $today = $now.Date
+    $todayKey = $today.ToString("yyyy-MM-dd")
     $digestState = Read-JsonFile -Path $dailyDigestStatePath
     $lastSentDay = [string](Get-ObjectPropertyValue -Object $digestState -Name "last_sent_day")
-    if ($lastSentDay -eq $todayKey) {
+
+    # Determine catch-up window start (last sent + 1, limited by catchup_days)
+    $startDate = $today.AddDays(-1 * ($dailyDigestCatchupDays - 1))
+    if (-not [string]::IsNullOrWhiteSpace($lastSentDay)) {
+        try {
+            $parsedLast = [datetime]::ParseExact($lastSentDay, "yyyy-MM-dd", [System.Globalization.CultureInfo]::InvariantCulture).Date.AddDays(1)
+            if ($parsedLast -gt $startDate) {
+                $startDate = $parsedLast
+            }
+        } catch {
+        }
+    }
+
+    $datesToSend = @()
+    $cursor = $startDate
+    while ($cursor -le $today) {
+        $isToday = ($cursor -eq $today)
+        if (-not $isToday -or ($now.Hour -ge $dailyDigestSendHour)) {
+            $datesToSend += $cursor
+        }
+        $cursor = $cursor.AddDays(1)
+    }
+
+    if (-not $datesToSend -or $datesToSend.Count -eq 0) {
         return
     }
 
-    $summary = $SummaryForToday
-    if (-not $summary -or [string](Get-ObjectPropertyValue -Object $summary -Name "date") -ne $todayKey) {
-        $summary = Build-DailySummaryForDay -DayKey $todayKey
-    }
-
-    $runCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object (Get-ObjectPropertyValue -Object $summary -Name "runs") -Name "count") -Default 0
-    if ($runCount -eq 0) {
-        Write-JobLog "Resumo diario nao enviado (sem runs para $todayKey)."
-        return
-    }
-
-    $body = Format-DailyDigestMessage -Summary $summary
-    $subject = if (Get-Command Get-DailyDigestSubjectLine -ErrorAction SilentlyContinue) {
-        Get-DailyDigestSubjectLine -DayKey $todayKey
-    } else {
-        "[stories-job] resumo diario $todayKey"
-    }
-
-    # Save locally for offline viewing (CLI: monitor-instagram digest)
-    $localDigestPath = Join-Path $stateDir "last_daily_digest.txt"
-    try {
-        $digestContent = "Subject: $subject`nDate: $todayKey`nGenerated: $(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')`n`n$body"
-        Set-Content -Path $localDigestPath -Value $digestContent -Encoding UTF8
-    } catch {
-        Write-JobLog "Falha ao salvar digest local em '$localDigestPath': $($_.Exception.Message)" "WARN"
-    }
-
-    $sent = $false
-    if ($dailyDigestChannels -contains "telegram") {
-        if (Send-TelegramAlert -Message $body) {
-            $sent = $true
+    foreach ($date in $datesToSend) {
+        $dayKey = $date.ToString("yyyy-MM-dd")
+        if ($dayKey -eq $lastSentDay) {
+            continue
         }
-    }
-    if ($dailyDigestChannels -contains "smtp") {
-        if (Send-SmtpAlert -Subject $subject -Body $body) {
-            $sent = $true
-        }
-    }
 
-    if ($sent) {
-        $newDigestState = [ordered]@{
-            last_sent_day = $todayKey
-            last_sent_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
-            channels = $dailyDigestChannels
+        $summary = if ($dayKey -eq $todayKey -and $SummaryForToday -and [string](Get-ObjectPropertyValue -Object $SummaryForToday -Name "date") -eq $dayKey) {
+            $SummaryForToday
+        } else {
+            Build-DailySummaryForDay -DayKey $dayKey
         }
-        Write-JsonFile -Path $dailyDigestStatePath -Data $newDigestState
-        Write-JobLog "Resumo diario enviado para $todayKey via canais '$($dailyDigestChannels -join ",")'."
-    } else {
-        Write-JobLog "Resumo diario NAO enviado (canais indisponiveis/falha)." "WARN"
+
+        $runCount = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object (Get-ObjectPropertyValue -Object $summary -Name "runs") -Name "count") -Default 0
+        if ($runCount -eq 0) {
+            Write-JobLog "Resumo diario nao enviado (sem runs para $dayKey)."
+            continue
+        }
+
+        $body = Format-DailyDigestMessage -Summary $summary
+        $subject = if (Get-Command Get-DailyDigestSubjectLine -ErrorAction SilentlyContinue) {
+            Get-DailyDigestSubjectLine -DayKey $dayKey
+        } else {
+            "[stories-job] resumo diario $dayKey"
+        }
+
+        # Save locally for offline viewing (CLI: monitor-instagram digest)
+        $localDigestPath = Join-Path $stateDir "last_daily_digest.txt"
+        try {
+            $digestContent = "Subject: $subject`nDate: $dayKey`nGenerated: $(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')`n`n$body"
+            Set-Content -Path $localDigestPath -Value $digestContent -Encoding UTF8
+        } catch {
+            Write-JobLog "Falha ao salvar digest local em '$localDigestPath': $($_.Exception.Message)" "WARN"
+        }
+
+        $sent = $false
+        if ($dailyDigestChannels -contains "telegram") {
+            if (Send-TelegramAlert -Message $body) {
+                $sent = $true
+            }
+        }
+        if ($dailyDigestChannels -contains "smtp") {
+            if (Send-SmtpAlert -Subject $subject -Body $body) {
+                $sent = $true
+            }
+        }
+
+        if ($sent) {
+            $newDigestState = [ordered]@{
+                last_sent_day = $dayKey
+                last_sent_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+                channels = $dailyDigestChannels
+            }
+            Write-JsonFile -Path $dailyDigestStatePath -Data $newDigestState
+            $lastSentDay = $dayKey
+            Write-JobLog "Resumo diario enviado para $dayKey via canais '$($dailyDigestChannels -join ",")'."
+        } else {
+            Write-JobLog "Resumo diario NAO enviado (canais indisponiveis/falha) para $dayKey." "WARN"
+        }
     }
 }
 

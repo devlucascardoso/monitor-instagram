@@ -63,23 +63,24 @@ DEFAULT_CONFIG: dict = {
         "lock_file": ".stories_downloader.lock",
         "lock_stale_minutes": 180,
     },
-    "observability": {
-        "daily_summary": {
-            "enabled": True,
-            "output_dir": "./runs/daily",
-            "formats": ["json", "csv"],
-            "backfill_on_start": True,
-            "backfill_days": 14,
-            "only_if_runs_exist": True,
-        },
-        "daily_digest": {
-            "enabled": False,
-            "send_at_hour": 22,
-            "send_channels": ["telegram", "smtp"],
-        },
-        "weekly_digest": {
-            "enabled": False,
-            "send_weekday": 0,
+        "observability": {
+            "daily_summary": {
+                "enabled": True,
+                "output_dir": "./runs/daily",
+                "formats": ["json", "csv"],
+                "backfill_on_start": True,
+                "backfill_days": 14,
+                "only_if_runs_exist": True,
+            },
+            "daily_digest": {
+                "enabled": False,
+                "send_at_hour": 22,
+                "catchup_days": 2,
+                "send_channels": ["telegram", "smtp"],
+            },
+            "weekly_digest": {
+                "enabled": False,
+                "send_weekday": 0,
             "send_at_hour": 22,
             "window_days": 7,
             "send_channels": ["telegram", "smtp"],
@@ -97,6 +98,13 @@ DEFAULT_CONFIG: dict = {
         "channels": {
             "telegram": {"min_severity": "warning"},
             "smtp": {"min_severity": "critical"},
+        },
+        "events": {
+            "new_stories": {
+                "enabled": False,
+                "min_downloaded": 1,
+                "include_profiles": True,
+            }
         },
     },
 }

@@ -54,6 +54,8 @@ Campos uteis para alertas:
 - `alerts.quiet_hours`: silencia severidades nao-criticas em janela configurada
 - `alerts.channels.telegram.min_severity`: severidade minima do Telegram (default `warning`)
 - `alerts.channels.smtp.min_severity`: severidade minima do SMTP (default `critical`)
+- `alerts.events.new_stories.enabled`: quando `true`, envia alerta `info` por run que baixar novos stories (lista perfis se `include_profiles=true`; limiar via `min_downloaded`)
+- `observability.daily_digest.catchup_days`: reenvia digests diários perdidos por ate N dias anteriores se o host estava offline na hora agendada (default `2`)
 
 Campos uteis de observabilidade:
 
@@ -86,6 +88,18 @@ Via wrapper (recomendado para operacao):
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
 ```
 
+Executar em 2º plano sem mostrar janela de console (processo em background; logs continuam em `runs/job_logs`):
+
+```powershell
+wscript .\run_stories_job_silent.vbs
+```
+
+Loop continuo (modo “ghosting”, executa repetidamente):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
+```
+
 Status rapido (sem abrir logs manualmente):
 
 ```powershell
@@ -93,7 +107,18 @@ python -m instagram_downloader status
 python -m instagram_downloader status --json
 ```
 
+### Parametros principais (`run_stories_job.ps1`)
+
+| Parametro | Default | Descricao |
+|-----------|---------|-----------|
+| `-MaxAttempts` | `3` | Tentativas de retry do Python |
+| `-BackoffSeconds` | `30,90` | Backoff entre tentativas |
+| `-ZeroExtractedConsecutiveAlertThreshold` | `3` | Alerta apos N runs seguidas com `extracted=0` |
+| `-MinFreeBytes` | `2GB` | Guard rail: aborta cedo com alerta `DISCO_QUASE_CHEIO` se o espaco livre ficar abaixo disso |
+
 ## Agendamento (Task Scheduler)
+
+As tasks registradas pelo wrapper usam `-WindowStyle Hidden`, entao as execucoes nao exibem janela de console quando disparadas.
 
 Registrar task 2x/dia (default: 10:00 e 22:00) + logon:
 

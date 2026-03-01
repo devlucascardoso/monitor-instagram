@@ -75,6 +75,8 @@ Key alert settings:
 - `alerts.quiet_hours`: silences non-critical severities during configured window
 - `alerts.channels.telegram.min_severity`: minimum severity for Telegram (default `warning`)
 - `alerts.channels.smtp.min_severity`: minimum severity for SMTP (default `critical`)
+- `alerts.events.new_stories.enabled`: when `true`, sends an `info` alert per run that downloads new stories (details list profiles if `include_profiles=true`; threshold via `min_downloaded`)
+- `observability.daily_digest.catchup_days`: resend missed daily digests for up to N previous days if the host was offline at the scheduled hour (default `2`)
 
 Key observability settings:
 
@@ -107,6 +109,18 @@ Via wrapper (recommended for operations):
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
 ```
 
+Run without showing a console window (background; logs still go to `runs/job_logs`):
+
+```powershell
+wscript .\run_stories_job_silent.vbs
+```
+
+Continuous loop (optional “ghosting” mode, runs repeatedly):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
+```
+
 Quick status check (no need to open logs):
 
 ```powershell
@@ -114,7 +128,18 @@ python -m instagram_downloader status
 python -m instagram_downloader status --json
 ```
 
+### Key Parameters (`run_stories_job.ps1`)
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `-MaxAttempts` | `3` | Retry attempts for the Python run |
+| `-BackoffSeconds` | `30,90` | Backoff between attempts |
+| `-ZeroExtractedConsecutiveAlertThreshold` | `3` | Alert after N consecutive runs with `extracted=0` |
+| `-MinFreeBytes` | `2GB` | Guard rail: aborts early with alert `DISCO_QUASE_CHEIO` if free space is below this |
+
 ## Scheduling (Task Scheduler)
+
+Scheduled tasks created by the wrapper use `-WindowStyle Hidden`, so runs do not pop a console window when they fire.
 
 Register task 2x/day (default: 10:00 and 22:00) + logon:
 

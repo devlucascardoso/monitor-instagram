@@ -5,6 +5,7 @@ param(
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
     [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [long]$MinFreeBytes = 2GB,
     [switch]$DryRun
 )
 
@@ -99,6 +100,7 @@ $dailySummaryOnlyIfRunsExist = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValu
 $dailyDigestCfg = Get-ObjectPropertyValue -Object $observabilityCfg -Name "daily_digest"
 $dailyDigestEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "enabled") -Default $false
 $dailyDigestSendHour = [Math]::Min(23, [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "send_at_hour") -Default 22)))
+$dailyDigestCatchupDays = [Math]::Min(7, [Math]::Max(1, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "catchup_days") -Default 2)))
 $dailyDigestChannels = Normalize-StringArray -Value (Get-ObjectPropertyValue -Object $dailyDigestCfg -Name "send_channels") -Default @("telegram", "smtp")
 $dailyDigestChannels = @($dailyDigestChannels | Where-Object { $_ -in @("telegram", "smtp") })
 if ($dailyDigestChannels.Count -eq 0) {
@@ -121,6 +123,12 @@ $weeklyDigestStatePath = Join-Path $stateDir "stories_weekly_digest_state.json"
 $alertsCfg = Get-ObjectPropertyValue -Object $configObj -Name "alerts"
 $alertsLanguage = Normalize-AlertLanguage -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "language" -Default "pt-BR")
 $alertsIncludeDebug = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertsCfg -Name "include_debug") -Default $false
+
+$alertEventsCfg = Get-ObjectPropertyValue -Object $alertsCfg -Name "events"
+$alertNewStoriesCfg = Get-ObjectPropertyValue -Object $alertEventsCfg -Name "new_stories"
+$alertNewStoriesEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertNewStoriesCfg -Name "enabled") -Default $false
+$alertNewStoriesMinDownloaded = [Math]::Max(1, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $alertNewStoriesCfg -Name "min_downloaded") -Default 1))
+$alertNewStoriesIncludeProfiles = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertNewStoriesCfg -Name "include_profiles") -Default $true
 
 $alertsQuietHoursCfg = Get-ObjectPropertyValue -Object $alertsCfg -Name "quiet_hours"
 $alertsQuietHoursEnabled = ConvertTo-BoolSafe -Value (Get-ObjectPropertyValue -Object $alertsQuietHoursCfg -Name "enabled") -Default $false
@@ -491,6 +499,24 @@ function Get-AlertDefinition {
                     action = "Inspect report JSON and rerun the job."
                 }
             }
+            "NOVOS_STORIES" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "info"
+                    title = "New stories downloaded"
+                    impact = "New stories were saved in this run."
+                    action = "Optional: review the downloads folder."
+                }
+            }
+            "DISCO_QUASE_CHEIO" {
+                return [ordered]@{
+                    reason = $normalizedReason
+                    severity = "critical"
+                    title = "Low disk space"
+                    impact = "Insufficient free space for downloads/state."
+                    action = "Free or expand disk space, then rerun."
+                }
+            }
             "DOWNLOADS_COM_FALHA" {
                 return [ordered]@{
                     reason = $normalizedReason
@@ -556,6 +582,24 @@ function Get-AlertDefinition {
                 title = "Relatorio invalido"
                 impact = "O JSON da run nao pode ser lido."
                 action = "Inspecione o arquivo JSON e execute o job novamente."
+            }
+        }
+        "NOVOS_STORIES" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "info"
+                title = "Novos stories baixados"
+                impact = "Novos stories foram salvos nesta execucao."
+                action = "Opcional: revisar a pasta de downloads."
+            }
+        }
+        "DISCO_QUASE_CHEIO" {
+            return [ordered]@{
+                reason = $normalizedReason
+                severity = "critical"
+                title = "Espaco em disco insuficiente"
+                impact = "Sem espaco livre suficiente para downloads/estado."
+                action = "Libere ou aumente o disco e rode novamente."
             }
         }
         "DOWNLOADS_COM_FALHA" {
@@ -906,13 +950,40 @@ if ($dailySummaryEnabled) {
     Write-JobLog "Observability daily_summary=OFF"
 }
 if ($dailyDigestEnabled) {
-    Write-JobLog "Observability daily_digest=ON send_at_hour=$dailyDigestSendHour channels='$($dailyDigestChannels -join ",")'"
+    Write-JobLog "Observability daily_digest=ON send_at_hour=$dailyDigestSendHour catchup_days=$dailyDigestCatchupDays channels='$($dailyDigestChannels -join ",")'"
 }
 if ($weeklyDigestEnabled) {
     Write-JobLog "Observability weekly_digest=ON send_weekday=$weeklyDigestSendWeekday send_at_hour=$weeklyDigestSendHour window_days=$weeklyDigestWindowDays channels='$($weeklyDigestChannels -join ",")'"
 }
 Clear-OrphanLock -LockPath $mainLockPath
 Invoke-DailySummaryBackfill
+
+function Get-FreeBytesForPath {
+    param([string]$Path)
+    try {
+        $resolved = (Resolve-Path -Path $Path -ErrorAction Stop).Path
+        $root = Split-Path -Path $resolved -Qualifier
+        if ([string]::IsNullOrWhiteSpace($root)) { return $null }
+        $drive = New-Object System.IO.DriveInfo($root)
+        return [int64]$drive.AvailableFreeSpace
+    } catch {
+        return $null
+    }
+}
+
+$freeDownloads = Get-FreeBytesForPath -Path $downloadsDir
+$freeState = Get-FreeBytesForPath -Path $stateDir
+$lowestFree = @($freeDownloads, $freeState) | Where-Object { $_ -ne $null } | Measure-Object -Minimum | Select-Object -ExpandProperty Minimum
+
+if ($lowestFree -ne $null -and $lowestFree -lt $MinFreeBytes) {
+    $gbFree = [math]::Round($lowestFree / 1GB, 2)
+    $gbMin = [math]::Round($MinFreeBytes / 1GB, 2)
+    $detail = "Espaco insuficiente: free=${gbFree}GB min=${gbMin}GB paths=($downloadsDir; $stateDir)"
+    Write-JobLog $detail "ERROR"
+    Register-AlertAndFlushIfFatal -Reason "DISCO_QUASE_CHEIO" -Details $detail
+    Send-Heartbeat -Event "fail" -ExitCode 10 -Details $detail
+    exit 10
+}
 
 if ($heartbeatEnabled -and $heartbeatSendStart) {
     Send-Heartbeat -Event "start" -ExitCode 0 -Details "job-started"
@@ -940,7 +1011,7 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             -FilePath $PythonExe `
             -ArgumentList "instagram_downloader.py" `
             -WorkingDirectory $resolvedProjectRoot `
-            -NoNewWindow `
+            -WindowStyle Hidden `
             -Wait `
             -PassThru `
             -RedirectStandardOutput $stdoutFile `
@@ -1061,6 +1132,29 @@ if ($profileStatusCounts.Count -gt 0) {
 if ($failedDownloads -gt 0) {
     $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
     Register-AlertEvent -Reason "DOWNLOADS_COM_FALHA" -Details $detail
+}
+
+$profilesWithDownloads = @()
+if ($reportObj.PSObject.Properties.Name -contains "profiles" -and $reportObj.profiles) {
+    $profilesWithDownloads = @(
+        $reportObj.profiles |
+            Where-Object { ($_ | Get-ObjectPropertyValue -Name "downloaded" -Default 0) -gt 0 } |
+            ForEach-Object { [string](Get-ObjectPropertyValue -Object $_ -Name "username" -Default "") } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+}
+
+if ($alertNewStoriesEnabled -and $downloaded -ge $alertNewStoriesMinDownloaded) {
+    $profilePart = ""
+    if ($alertNewStoriesIncludeProfiles -and $profilesWithDownloads.Count -gt 0) {
+        $profilePart = " perfis: $($profilesWithDownloads -join ", ")"
+    }
+    $detail = if ($alertsLanguage -eq "en-US") {
+        "Downloaded $downloaded new stories.$profilePart"
+    } else {
+        "Foram baixados $downloaded stories novos.$profilePart"
+    }
+    Register-AlertEvent -Reason "NOVOS_STORIES" -Details $detail
 }
 
 if ($criticalProfileStatuses.Count -gt 0) {

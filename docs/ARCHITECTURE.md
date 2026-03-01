@@ -120,6 +120,7 @@
 - Digest diario:
   - Envio 1x/dia (hora configuravel) via canais configurados (`telegram`/`smtp`).
   - Evita duplicidade de envio no mesmo dia via estado em `state/stories_daily_digest_state.json`.
+  - **Catchup**: se o host estiver offline na hora marcada, a proxima execucao envia digests pendentes de ate `observability.daily_digest.catchup_days` dias (default 2).
 - Refactor:
   - Funcoes de observabilidade movidas para `observability.ps1`; `run_stories_job.ps1` ficou focado em orquestracao.
 - Script `register_stories_task.ps1` criado para agendar:

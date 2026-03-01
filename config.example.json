@@ -40,6 +40,7 @@
     "daily_digest": {
       "enabled": false,
       "send_at_hour": 22,
+      "catchup_days": 2,
       "send_channels": [
         "telegram",
         "smtp"
@@ -74,6 +75,13 @@
       },
       "smtp": {
         "min_severity": "critical"
+      }
+    },
+    "events": {
+      "new_stories": {
+        "enabled": false,
+        "min_downloaded": 1,
+        "include_profiles": true
       }
     }
   }
