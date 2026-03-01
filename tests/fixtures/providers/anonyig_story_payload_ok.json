@@ -1,0 +1,22 @@
+{
+  "result": [
+    {
+      "pk": "111",
+      "video_versions": [
+        {
+          "url": "https://cdn.example.com/story1.mp4"
+        }
+      ]
+    },
+    {
+      "pk": "222",
+      "image_versions2": {
+        "candidates": [
+          {
+            "url": "https://cdn.example.com/story2.jpg"
+          }
+        ]
+      }
+    }
+  ]
+}

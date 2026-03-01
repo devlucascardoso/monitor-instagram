@@ -131,7 +131,7 @@ def test_build_status_snapshot_aggregates_latest_run_and_weekly(tmp_path: Path) 
 def test_status_cli_json_output(tmp_path: Path) -> None:
     config_path = _base_config(tmp_path)
     result = subprocess.run(
-        [sys.executable, "-m", "instagram_downloader", "status", "--config", str(config_path), "--json"],
+        [sys.executable, "-m", "cli", "status", "--config", str(config_path), "--json"],
         capture_output=True,
         text=True,
         check=False,
