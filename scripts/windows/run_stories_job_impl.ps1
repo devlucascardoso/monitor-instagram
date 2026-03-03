@@ -1007,17 +1007,13 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             break
         }
 
-        $process = Start-Process `
-            -FilePath $PythonExe `
-            -ArgumentList "instagram_downloader.py" `
-            -WorkingDirectory $resolvedProjectRoot `
-            -WindowStyle Hidden `
-            -Wait `
-            -PassThru `
-            -RedirectStandardOutput $stdoutFile `
-            -RedirectStandardError $stderrFile
-
-        $finalExitCode = $process.ExitCode
+        Push-Location $resolvedProjectRoot
+        try {
+            & $PythonExe "instagram_downloader.py" 1>$stdoutFile 2>$stderrFile
+            $finalExitCode = $LASTEXITCODE
+        } finally {
+            Pop-Location
+        }
 
         if (Test-Path $stdoutFile) {
             Get-Content -Path $stdoutFile -Encoding UTF8 | ForEach-Object {
@@ -1034,7 +1030,10 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         }
     } catch {
         $finalExitCode = 9001
-        Write-JobLog "Erro ao executar python: $($_.Exception.Message)" "ERROR"
+        $attemptSucceeded = $false
+        $excType = $_.Exception.GetType().FullName
+        $excMsg = $_.Exception.Message
+        Write-JobLog "Erro ao executar python (exe='$PythonExe' wd='$resolvedProjectRoot' type=$excType): $excMsg" "ERROR"
     }
 
     if ($finalExitCode -eq 0) {

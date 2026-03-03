@@ -19,7 +19,7 @@ def _write_fake_python(project_dir: Path) -> Path:
         return fake_python
 
     fake_python = project_dir / "fake_python.py"
-    fake_python.write_text("#!/usr/bin/env python3\nexit(0)\n", encoding="utf-8")
+    fake_python.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n", encoding="utf-8")
     fake_python.chmod(0o755)
     return fake_python
 
