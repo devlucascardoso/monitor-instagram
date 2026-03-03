@@ -18,8 +18,8 @@ def _write_fake_python(project_dir: Path) -> Path:
         fake_python.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
         return fake_python
 
-    fake_python = project_dir / "fake_python.sh"
-    fake_python.write_text("#!/usr/bin/env sh\nexit 0\n", encoding="utf-8")
+    fake_python = project_dir / "fake_python.py"
+    fake_python.write_text("#!/usr/bin/env python3\nexit(0)\n", encoding="utf-8")
     fake_python.chmod(0o755)
     return fake_python
 
