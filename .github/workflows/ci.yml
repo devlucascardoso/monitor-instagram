@@ -28,6 +28,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -e .
 
       - name: Sanity check - sensitive files must not be versioned
         shell: bash
@@ -60,12 +61,6 @@ jobs:
         shell: bash
         run: |
           python -m pytest -q \
-            --cov=config_runtime \
-            --cov=download \
-            --cov=extractors \
-            --cov=instagram_downloader \
-            --cov=main \
-            --cov=reporting \
-            --cov=state_store \
+            --cov=monitor_instagram \
             --cov-report=term-missing \
             --cov-fail-under=60
