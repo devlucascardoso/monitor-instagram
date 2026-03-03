@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from instagram_downloader import extract_items_anonyig_playwright
+from monitor_instagram.instagram_downloader import extract_items_anonyig_playwright
 
 
 @pytest.mark.smoke

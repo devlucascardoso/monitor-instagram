@@ -3,8 +3,8 @@ from typing import List, Optional, Tuple
 
 import requests
 
-from config_runtime import MISSION_CATEGORY
-from extractors.common import (
+from ..config_runtime import MISSION_CATEGORY
+from .common import (
     _dedupe_items,
     _extract_csrf_token,
     _extract_media_fingerprint_from_url,
@@ -13,7 +13,7 @@ from extractors.common import (
     _is_likely_media_url,
     _sanitize_username,
 )
-from reporting import LOGGER
+from ..reporting import LOGGER
 
 
 def _extract_items_from_instasaved_story_payload(payload: object, username: str) -> Tuple[List[dict], Optional[str]]:

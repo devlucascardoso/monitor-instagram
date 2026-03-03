@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-import extractors.anonyig as anonyig
+import monitor_instagram.extractors.anonyig as anonyig
 
 
 def test_extract_items_from_payload_ok():

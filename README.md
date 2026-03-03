@@ -1,4 +1,4 @@
-# monitor-instagram (stories-only) 🖼️📱🔥 Never Miss Instagram Stories Again! 🔥📱🖼️
+# ✨Never Miss Instagram Stories Again!
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
@@ -6,9 +6,11 @@
 
 > 🇧🇷 [Leia em Português](README.pt-BR.md)
 
-**Automate your Instagram stories monitoring!** This tool downloads stories from your favorite profiles automatically, with deduplication, retries, and notifications. Never miss a story again!
+**Never miss another story from your favorite influencer.** Automate anonymous and secure downloads directly to your computer — with deduplication, retries, reports, and optional Telegram/SMTP alerts.
 
 ⚠️ **Important Warning:** This tool uses third-party services (instasaved, anonyig) that are not official Instagram APIs. Use at your own risk. It may violate Instagram's Terms of Service. We are not responsible for any account bans or issues. Proceed with caution!
+
+✅ **Privacy & local-first:** No Instagram login required (anonymous download via third-party providers). We do not store personal data or credentials. Everything runs locally and downloaded media stays on your machine. **Public profiles only** (for now).
 
 ## Quick Start 🚀
 
@@ -31,14 +33,23 @@ playwright install chromium
 Copy and edit the config file:
 
 ```bash
-cp config.example.json config.json
+cp examples/config.example.json config.json
 # Edit config.json: add your favorite profiles in "profiles": ["username1", "username2"]
+```
+
+Example profiles:
+
+```json
+{
+  "profiles": ["cristiano", "leomessi", "neymarjr", "k.mbappe"],
+  "categories": ["stories"]
+}
 ```
 
 Optional: Set up alerts (Telegram, email) in `.env` file:
 
 ```bash
-cp .env.example .env
+cp examples/.env.example .env
 # Fill in your tokens/emails
 ```
 
@@ -47,7 +58,7 @@ cp .env.example .env
 Run once:
 
 ```bash
-python instagram_downloader.py
+python -m monitor_instagram.cli run --config config.json
 ```
 
 Or schedule automatically:
@@ -57,7 +68,7 @@ Or schedule automatically:
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
 
 # Linux/macOS: Use cron or run directly
-python instagram_downloader.py
+python -m monitor_instagram.cli run --config config.json
 ```
 
 ## Features ✨
@@ -70,13 +81,39 @@ python instagram_downloader.py
 - 📅 **Scheduling**: Set it and forget it.
 - 🌐 **Cross-Platform**: Works on Windows, Linux, macOS.
 
+## Popular setups (examples) ⚡
+
+### 1) "Always on" loop (download ASAP)
+
+Runs forever and checks every 60 seconds (use a larger interval if you want to be gentle):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\run_stories_job_loop.ps1 -IntervalSeconds 60 -WrapperArgs @("-EnvFile",".env")
+```
+
+### 2) Run every hour (simple and reliable)
+
+Use Windows Task Scheduler (recommended) or run manually:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
+```
+
+### 3) Telegram alerts
+
+Copy `.env` and fill Telegram variables. You can also enable **individual alerts for each new story successfully downloaded** (recommended if you run in a loop / near real-time).
+
+```bash
+cp examples/.env.example .env
+```
+
 ## Advanced Docs 📖
 
-For detailed setup, troubleshooting, and full configuration options, check [DOCS.md](DOCS.md).
+For detailed setup, troubleshooting, and full configuration options, check [docs/DOCS.md](docs/DOCS.md).
 
 ## Contributing 🤝
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for development setup and guidelines.
 
 ## License 📄
 

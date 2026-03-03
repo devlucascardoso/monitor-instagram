@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from extractors.anonyig import _extract_items_from_anonyig_story_payload
-from extractors.common import _dedupe_items
-from extractors.instasaved import _extract_items_from_instasaved_story_payload
+from monitor_instagram.extractors.anonyig import _extract_items_from_anonyig_story_payload
+from monitor_instagram.extractors.common import _dedupe_items
+from monitor_instagram.extractors.instasaved import _extract_items_from_instasaved_story_payload
 
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "providers"

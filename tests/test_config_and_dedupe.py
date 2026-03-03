@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from instagram_downloader import (
+from monitor_instagram.instagram_downloader import (
     load_config,
     normalize_categories,
     build_dedupe_key,

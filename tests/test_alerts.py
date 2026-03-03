@@ -1,8 +1,6 @@
 """Tests for alerts.py decision logic."""
 
-import pytest
-
-from alerts import (
+from monitor_instagram.alerts import (
     build_aggregated_alert_payload,
     channel_severity_allows,
     get_alert_definition,
@@ -10,6 +8,7 @@ from alerts import (
     normalize_language,
     normalize_severity,
     severity_rank,
+    send_test_notification,
 )
 
 
@@ -128,3 +127,175 @@ class TestNormalizeLanguage:
     def test_invalid_defaults(self):
         assert normalize_language("fr") == "pt-BR"
         assert normalize_language(None) == "pt-BR"
+
+
+class TestSendTestNotification:
+    def test_no_env_vars_skips_both(self, monkeypatch):
+        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+        monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+        monkeypatch.delenv("SMTP_HOST", raising=False)
+        monkeypatch.delenv("SMTP_FROM", raising=False)
+        monkeypatch.delenv("SMTP_TO", raising=False)
+
+        out = send_test_notification()
+        assert out["telegram"].startswith("skipped")
+        assert out["smtp"].startswith("skipped")
+
+    def test_telegram_ok_and_smtp_skipped(self, monkeypatch):
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+        monkeypatch.delenv("SMTP_HOST", raising=False)
+        monkeypatch.delenv("SMTP_FROM", raising=False)
+        monkeypatch.delenv("SMTP_TO", raising=False)
+
+        class DummyResp:
+            ok = True
+            status_code = 200
+            text = "ok"
+
+        class DummyRequests:
+            @staticmethod
+            def post(*args, **kwargs):
+                return DummyResp()
+
+        monkeypatch.setitem(__import__("sys").modules, "requests", DummyRequests)
+
+        out = send_test_notification()
+        assert out["telegram"] == "ok"
+        assert out["smtp"].startswith("skipped")
+
+    def test_telegram_http_error(self, monkeypatch):
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+
+        class DummyResp:
+            ok = False
+            status_code = 500
+            text = "boom" * 100
+
+        class DummyRequests:
+            @staticmethod
+            def post(*args, **kwargs):
+                return DummyResp()
+
+        monkeypatch.setitem(__import__("sys").modules, "requests", DummyRequests)
+
+        out = send_test_notification()
+        assert out["telegram"].startswith("error: HTTP 500")
+
+    def test_telegram_exception(self, monkeypatch):
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+
+        class DummyRequests:
+            @staticmethod
+            def post(*args, **kwargs):
+                raise RuntimeError("no network")
+
+        monkeypatch.setitem(__import__("sys").modules, "requests", DummyRequests)
+
+        out = send_test_notification()
+        assert out["telegram"].startswith("error:")
+
+    def test_smtp_ok_with_ssl_and_login(self, monkeypatch):
+        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+        monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "from@example.com")
+        monkeypatch.setenv("SMTP_TO", "to@example.com")
+        monkeypatch.setenv("SMTP_PORT", "465")
+        monkeypatch.setenv("SMTP_USER", "u")
+        monkeypatch.setenv("SMTP_PASS", "p")
+        monkeypatch.setenv("SMTP_USE_SSL", "true")
+
+        calls = {"login": 0, "send": 0, "quit": 0}
+
+        class DummyServer:
+            def __init__(self, host, port, timeout):
+                self.host = host
+                self.port = port
+                self.timeout = timeout
+
+            def login(self, user, password):
+                calls["login"] += 1
+
+            def send_message(self, msg):
+                calls["send"] += 1
+
+            def quit(self):
+                calls["quit"] += 1
+
+        class DummySmtplib:
+            @staticmethod
+            def SMTP_SSL(host, port, timeout):
+                return DummyServer(host, port, timeout)
+
+        monkeypatch.setitem(__import__("sys").modules, "smtplib", DummySmtplib)
+
+        out = send_test_notification()
+        assert out["smtp"] == "ok"
+        assert calls["login"] == 1
+        assert calls["send"] == 1
+        assert calls["quit"] == 1
+
+    def test_smtp_ok_without_ssl_starttls(self, monkeypatch):
+        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+        monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "from@example.com")
+        monkeypatch.setenv("SMTP_TO", "to@example.com")
+        monkeypatch.setenv("SMTP_PORT", "587")
+        monkeypatch.delenv("SMTP_USER", raising=False)
+        monkeypatch.delenv("SMTP_PASS", raising=False)
+        monkeypatch.setenv("SMTP_USE_SSL", "false")
+
+        calls = {"starttls": 0, "send": 0, "quit": 0}
+
+        class DummyServer:
+            def __init__(self, host, port, timeout):
+                self.host = host
+                self.port = port
+                self.timeout = timeout
+
+            def starttls(self):
+                calls["starttls"] += 1
+
+            def send_message(self, msg):
+                calls["send"] += 1
+
+            def quit(self):
+                calls["quit"] += 1
+
+        class DummySmtplib:
+            @staticmethod
+            def SMTP(host, port, timeout):
+                return DummyServer(host, port, timeout)
+
+        monkeypatch.setitem(__import__("sys").modules, "smtplib", DummySmtplib)
+
+        out = send_test_notification()
+        assert out["smtp"] == "ok"
+        assert calls["starttls"] == 1
+        assert calls["send"] == 1
+        assert calls["quit"] == 1
+
+    def test_smtp_exception(self, monkeypatch):
+        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+        monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        monkeypatch.setenv("SMTP_FROM", "from@example.com")
+        monkeypatch.setenv("SMTP_TO", "to@example.com")
+
+        class DummySmtplib:
+            @staticmethod
+            def SMTP_SSL(*args, **kwargs):
+                raise RuntimeError("smtp down")
+
+        monkeypatch.setenv("SMTP_USE_SSL", "true")
+        monkeypatch.setitem(__import__("sys").modules, "smtplib", DummySmtplib)
+
+        out = send_test_notification()
+        assert out["smtp"].startswith("error:")

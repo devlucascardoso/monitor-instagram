@@ -1,4 +1,4 @@
-import alerts
+import monitor_instagram.alerts as alerts
 
 
 def test_normalize_language_defaults_and_aliases():

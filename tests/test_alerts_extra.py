@@ -1,4 +1,4 @@
-import alerts
+import monitor_instagram.alerts as alerts
 
 
 def test_is_within_quiet_hours_wrap_and_equal():

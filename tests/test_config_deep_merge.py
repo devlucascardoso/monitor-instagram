@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from config_runtime import DEFAULT_CONFIG, _deep_merge_defaults, load_config
+from monitor_instagram.config_runtime import DEFAULT_CONFIG, _deep_merge_defaults, load_config
 
 
 def _write_config(tmp_path: Path, cfg: dict) -> Path:

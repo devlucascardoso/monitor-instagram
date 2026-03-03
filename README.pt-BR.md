@@ -1,290 +1,120 @@
-# monitor-instagram (stories-only)
+# ✨Nunca mais perca Stories do Instagram!
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![Cross-platform Runtime](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-green.svg)](https://github.com/devlucascardoso/monitor-instagram)
 
 > 🇺🇸 [Read in English](README.md)
 
-Automacao focada em **nao perder stories** de perfis selecionados, com dedupe, retry, lock de execucao, relatorios e agendamento no Windows.
+**Nunca perca outro story do seu influencer favorito.** Automatize downloads anonimos e seguros direto para o seu computador — com deduplicacao, retries, relatorios e alertas opcionais via Telegram/SMTP.
 
-## Escopo atual
+⚠️ **Aviso importante:** Esta ferramenta usa servicos de terceiros (instasaved, anonyig) que nao sao APIs oficiais do Instagram. Use por sua conta e risco. Isso pode violar os Termos de Uso do Instagram. Nao nos responsabilizamos por banimentos ou problemas. Use com cuidado!
 
-- Missao ativa: `stories` apenas.
-- Fluxos de `posts/reels/highlights` estao isolados e fora do caminho principal.
-- Politica de retencao: **append-only** (`downloads` + `seen`).
-  - Nao apaga stories locais automaticamente.
-  - Nao sincroniza exclusao com Instagram.
+✅ **Privacidade & local-first:** Nao precisa de login no Instagram (download anonimo via providers de terceiros). Nao armazenamos credenciais nem dados pessoais. Tudo roda localmente e as midias baixadas ficam no seu computador. **Apenas perfis publicos** (por enquanto).
 
-## Como funciona (resumo)
+## Quick Start 🚀
 
-1. Extrai stories com providers configurados (`instasaved`, `anonyig`).
-2. Dedupe por fingerprint estavel + estado persistido em `state/*_stories_seen.json`.
-3. Baixa apenas midias novas.
-4. Gera log (`runs/logs/stories_run_*.log`) e relatorio JSON (`runs/logs/stories_run_*.json`).
-5. Wrapper (`run_stories_job.ps1`) aplica retry/backoff, alertas e heartbeat opcional.
+### 1. Instalar
 
-## Requisitos
+Voce precisa de Python 3.12+ e PowerShell (Windows) ou cron (Linux/macOS).
 
-- Windows + PowerShell
-- Python 3.12+ (recomendado)
-- Dependencias em `requirements.txt`
-
-Instalacao:
-
-```powershell
+```bash
+# Create virtual environment
+git clone https://github.com/your-repo/monitor-instagram.git
+cd monitor-instagram
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+source .venv/bin/activate  # On Windows: .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
 playwright install chromium
 ```
 
-## Setup local
+### 2. Configurar
 
-1. Config de runtime:
+Copie e edite o arquivo de configuracao:
 
-```powershell
-Copy-Item .\config.example.json .\config.json
+```bash
+cp examples/config.example.json config.json
+# Edit config.json: add your favorite profiles in "profiles": ["username1", "username2"]
 ```
 
-Edite `config.json` com os perfis monitorados.
+Exemplo de perfis:
 
-Campos uteis para alertas:
-
-- `alerts.language`: `pt-BR` (default) ou `en-US`
-- `alerts.include_debug`: adiciona `reason/severity` na mensagem quando `true`
-- `alerts.quiet_hours`: silencia severidades nao-criticas em janela configurada
-- `alerts.channels.telegram.min_severity`: severidade minima do Telegram (default `warning`)
-- `alerts.channels.smtp.min_severity`: severidade minima do SMTP (default `critical`)
-- `alerts.events.new_stories.enabled`: quando `true`, envia alerta `info` por run que baixar novos stories (lista perfis se `include_profiles=true`; limiar via `min_downloaded`)
-- `observability.daily_digest.catchup_days`: reenvia digests diários perdidos por ate N dias anteriores se o host estava offline na hora agendada (default `2`)
-
-Campos uteis de observabilidade:
-
-- `observability.daily_digest`: resumo diario
-- `observability.weekly_digest`: resumo semanal (tendencia + uso de disco)
-
-2. Variaveis opcionais (`.env`):
-
-```powershell
-Copy-Item .\.env.example .\.env
+```json
+{
+  "profiles": ["cristiano", "leomessi", "neymarjr", "k.mbappe"],
+  "categories": ["stories"]
+}
 ```
 
-Preencha apenas o que usar:
+Opcional: configure alertas (Telegram, email) no arquivo `.env`:
 
-- Heartbeat: `HEARTBEAT_URL` (+ `HEARTBEAT_SEND_START` opcional)
-- Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
-- SMTP: `SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`, etc.
-
-## Execucao manual
-
-Direto no runtime Python:
-
-```powershell
-python instagram_downloader.py
+```bash
+cp examples/.env.example .env
+# Fill in your tokens/emails
 ```
 
-Via wrapper (recomendado para operacao):
+### 3. Executar
 
-```powershell
+Executar uma vez:
+
+```bash
+python -m monitor_instagram.cli run --config config.json
+```
+
+Ou agendar automaticamente:
+
+```bash
+# Windows PowerShell
 powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
+
+# Linux/macOS: Use cron or run directly
+python -m monitor_instagram.cli run --config config.json
 ```
 
-Executar em 2º plano sem mostrar janela de console (processo em background; logs continuam em `runs/job_logs`):
+## Features ✨
+
+- 📥 **Downloads automaticos**: baixa novos stories automaticamente.
+- 🔄 **Deduplicacao**: sem duplicatas.
+- 📊 **Relatorios & logs**: resumos detalhados por execucao.
+- 🔔 **Notificacoes**: alertas via Telegram/SMTP.
+- 🛡️ **Retries & locks**: lida com falhas de forma resiliente.
+- 📅 **Agendamento**: configure e esquece.
+- 🌐 **Cross-platform**: funciona em Windows, Linux, macOS.
+
+## Configuracoes populares (exemplos) ⚡
+
+### 1) Loop "always on" (baixar o mais rapido possivel)
+
+Roda para sempre e checa a cada 60 segundos (use um intervalo maior se quiser ser mais conservador):
 
 ```powershell
-wscript .\run_stories_job_silent.vbs
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\run_stories_job_loop.ps1 -IntervalSeconds 60 -WrapperArgs @("-EnvFile",".env")
 ```
 
-Loop continuo (modo “ghosting”, executa repetidamente):
+### 2) Rodar a cada 1 hora (simples e confiavel)
+
+Use o Task Scheduler do Windows (recomendado) ou rode manualmente:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
 ```
 
-Status rapido (sem abrir logs manualmente):
+### 3) Alertas no Telegram
 
-```powershell
-python -m instagram_downloader status
-python -m instagram_downloader status --json
+Copie o `.env` e preencha as variaveis do Telegram. Voce tambem pode habilitar **alertas individuais para cada novo story baixado com sucesso** (recomendado se voce roda em loop / quase em tempo real).
+
+```bash
+cp examples/.env.example .env
 ```
 
-### Parametros principais (`run_stories_job.ps1`)
+## Documentacao avancada 📖
 
-| Parametro | Default | Descricao |
-|-----------|---------|-----------|
-| `-MaxAttempts` | `3` | Tentativas de retry do Python |
-| `-BackoffSeconds` | `30,90` | Backoff entre tentativas |
-| `-ZeroExtractedConsecutiveAlertThreshold` | `3` | Alerta apos N runs seguidas com `extracted=0` |
-| `-MinFreeBytes` | `2GB` | Guard rail: aborta cedo com alerta `DISCO_QUASE_CHEIO` se o espaco livre ficar abaixo disso |
+Para setup detalhado, troubleshooting e todas as opcoes de configuracao, veja [docs/DOCS.md](docs/DOCS.md).
 
-## Agendamento (Task Scheduler)
+## Contribuindo 🤝
 
-As tasks registradas pelo wrapper usam `-WindowStyle Hidden`, entao as execucoes nao exibem janela de console quando disparadas.
+Veja [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) para setup de desenvolvimento e guidelines.
 
-Registrar task 2x/dia (default: 10:00 e 22:00) + logon:
+## Licenca 📄
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force
-```
-
-Registrar task horaria (ex.: a cada 1h) + logon:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
-```
-
-Registrar sem trigger de logon:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -AddLogonTrigger:$false -Force
-```
-
-### Parametros principais (`register_stories_task.ps1`)
-
-- `-TaskName` (default `MonitorInstagramStories`)
-- `-WrapperPath` (default `.\run_stories_job.ps1`)
-- `-Schedule` (`TwiceDaily|Hourly`)
-- `-AtTimes` (ex.: `10:00,22:00`, usado em `TwiceDaily`)
-- `-HourlyIntervalHours` (1..23, usado em `Hourly`)
-- `-AddLogonTrigger` (`$true/$false`)
-- `-WakeToRun` (switch)
-- `-Force` (sobrescreve task existente)
-
-## Observabilidade e status
-
-### Relatorio por run
-
-Arquivo: `runs/logs/stories_run_YYYYMMDD_HHMMSS.json`
-
-Inclui:
-
-- Totais (`extracted`, `downloaded`, `skipped_seen`, `failed_downloads`)
-- `profile_status_counts`
-- Por perfil:
-  - `profile_status`
-  - `provider_statuses`
-  - `extractor_errors`
-
-### Status por provider
-
-- `ok`
-- `no_stories`
-- `not_found`
-- `timeout`
-- `blocked`
-- `provider_error`
-- `unknown`
-
-### Status final por perfil
-
-- `ok`
-- `no_stories`
-- `not_found_confirmed`
-- `provider_issue`
-- `inconclusive`
-- `unknown`
-
-## Alertas operacionais (wrapper)
-
-`run_stories_job.ps1` agrega alertas por execucao e envia uma mensagem unica (Telegram/SMTP).
-As chaves internas continuam em ingles (`reason`, `profile_status`), mas a mensagem final respeita `alerts.language`.
-
-Eventos monitorados:
-
-- Falha de execucao (`exit code != 0`) -> `FALHA_EXECUCAO`
-- Relatorio ausente/invalido -> `RELATORIO_AUSENTE` / `RELATORIO_INVALIDO`
-- `failed_downloads > 0` -> `DOWNLOADS_COM_FALHA`
-- Status critico por perfil (`not_found_confirmed` ou `provider_issue`) -> `PROFILE_STATUS_CRITICO`
-- Streak de `extracted=0` atingiu limite -> `ZERO_EXTRACTED_CONSECUTIVO`
-
-Template de alerta:
-
-- Titulo com severidade
-- `Impacto`
-- `Proxima acao`
-- `Detalhe`
-
-Politicas de entrega:
-
-- `quiet_hours` para suprimir severidade configurada durante a janela
-- filtro por canal via `alerts.channels.<canal>.min_severity`
-
-Digests:
-
-- `daily_digest`: resumo diario
-- `weekly_digest`: resumo semanal com tendencia de novos/falhas e uso de disco
-
-## Troubleshooting rapido
-
-### 1) Muitos `502` em download
-
-- O runtime ja faz retry/backoff no download.
-- O wrapper tambem faz retry da execucao completa.
-- Verifique no job log:
-  - `runs/job_logs/stories_job_YYYYMMDD.log`
-- Se recorrente, mantenha provider fallback ativo em `provider_preference`.
-
-### 2) `extraidos=0` com stories visiveis
-
-- Verifique `profile_status` e `provider_statuses` no JSON da run.
-- Interpretacao rapida:
-  - `no_stories`: providers nao viram stories
-  - `provider_issue`: falha tecnica em todos providers
-  - `not_found_confirmed`: username possivelmente incorreto/inexistente
-  - `inconclusive`: resultados mistos
-
-### 3) Lock orfao
-
-- O wrapper tenta limpar lock orfao automaticamente antes da execucao.
-- Arquivo de lock default: `state/.stories_downloader.lock`
-- Mensagens no log:
-  - `Lock orfao removido`
-  - `Lock ativo detectado`
-
-### 4) Retries do job
-
-- Defaults do wrapper:
-  - `MaxAttempts=3`
-  - `BackoffSeconds=30,90`
-- Exemplo custom:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
-```
-
-## Estrutura relevante
-
-- `main.py`: orquestracao do runtime stories
-- `extractors/`: providers + normalizacao
-- `download.py`: download/retry/validacao de midia
-- `state_store.py`: estado seen + lock
-- `reporting.py`: logs e relatorios
-- `scripts/windows/run_stories_job.ps1`: implementacao operacional (retry/alerta/heartbeat)
-- `scripts/windows/register_stories_task.ps1`: implementacao de provisionamento do Task Scheduler
-- `scripts/windows/observability.ps1`: resumo diario/semanal
-- `run_stories_job.ps1`, `register_stories_task.ps1`, `observability.ps1`: wrappers de compatibilidade na raiz
-
-## Desenvolvimento
-
-Executar testes:
-
-```powershell
-python -m pytest -q
-```
-
-Smoke tests de provider sao opt-in:
-
-- `RUN_SMOKE=1` (anonyig)
-- `RUN_SMOKE_INSTASAVED=1` (instasaved)
-
-## Seguranca de versionamento
-
-Arquivos locais/sensiveis nao devem ir para o git:
-
-- `config.json`
-- `.env`
-- `downloads/`, `runs/`, `state/`
-
-Use:
-
-- `config.example.json`
-- `.env.example`
+[MIT](LICENSE)

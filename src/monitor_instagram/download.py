@@ -6,14 +6,14 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
-from extractors.common import (
+from .extractors.common import (
     MEDIA_EXTENSIONS,
     _extract_wrapped_media_url,
     _is_absolute_http_url,
     _is_blocked_download_url,
     _is_likely_media_url,
 )
-from reporting import LOGGER
+from .reporting import LOGGER
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 

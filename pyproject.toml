@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=68.0"]
-build-backend = "setuptools.backends._legacy:_Backend"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "monitor-instagram"
@@ -45,7 +45,11 @@ dev = [
 ]
 
 [project.scripts]
-monitor-instagram = "cli:cli"
+monitor-instagram = "monitor_instagram.cli:cli"
+
+[tool.setuptools]
+package-dir = {"monitor_instagram" = "src/monitor_instagram"}
+packages = ["monitor_instagram"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

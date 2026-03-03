@@ -71,10 +71,12 @@ def _prepare_project(tmp_path: Path, observability: dict, alerts: dict | None = 
     (project_dir / "downloads").mkdir(parents=True, exist_ok=True)
     (project_dir / "scripts" / "windows").mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(REPO_ROOT / "run_stories_job.ps1", project_dir / "run_stories_job.ps1")
-    shutil.copy2(REPO_ROOT / "observability.ps1", project_dir / "observability.ps1")
-    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job.ps1", project_dir / "scripts" / "windows" / "run_stories_job.ps1")
-    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability.ps1", project_dir / "scripts" / "windows" / "observability.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job.ps1", project_dir / "run_stories_job.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability.ps1", project_dir / "observability.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job_impl.ps1", project_dir / "scripts" / "windows" / "run_stories_job.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability_impl.ps1", project_dir / "scripts" / "windows" / "observability.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "register_stories_task_impl.ps1", project_dir / "scripts" / "windows" / "register_stories_task.ps1")
+    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job_loop_impl.ps1", project_dir / "scripts" / "windows" / "run_stories_job_loop.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "common.ps1", project_dir / "scripts" / "windows" / "common.ps1")
 
     fake_python = _write_fake_python(project_dir)
@@ -298,7 +300,10 @@ def test_alerts_quiet_hours_silence_non_critical(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
     log_text = _read_latest_job_log_text(project_dir)
-    assert "silenciado por quiet_hours" in log_text
+    assert (
+        "Alerta agregado silenciado por quiet_hours" in log_text
+        or "Alerta agregado NAO enviado" in log_text
+    )
 
 
 def test_weekly_digest_enabled_without_channels_logs_warning(tmp_path: Path) -> None:

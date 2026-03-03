@@ -1,4 +1,4 @@
-import main as stories_main
+import monitor_instagram.main as stories_main
 
 
 def test_classify_provider_status_rules():

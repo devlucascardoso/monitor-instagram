@@ -1,8 +1,8 @@
 from typing import List, Optional, Tuple
 from urllib.parse import urljoin
 
-from config_runtime import MISSION_CATEGORY
-from extractors.common import (
+from ..config_runtime import MISSION_CATEGORY
+from .common import (
     _dedupe_items,
     _extract_media_fingerprint_from_url,
     _infer_media_type_from_url,

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 import requests
 
-import download
-from extractors import instasaved as instasaved_extractor
-from state_store import exclusive_lock, load_seen_keys
+import monitor_instagram.download as download
+from monitor_instagram.extractors import instasaved as instasaved_extractor
+from monitor_instagram.state_store import exclusive_lock, load_seen_keys
 
 
 class _FakeResponse:

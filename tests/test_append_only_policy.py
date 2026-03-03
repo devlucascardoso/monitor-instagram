@@ -1,8 +1,8 @@
 import contextlib
 from pathlib import Path
 
-import main as stories_main
-from state_store import load_seen_keys
+import monitor_instagram.main as stories_main
+from monitor_instagram.state_store import load_seen_keys
 
 
 def test_append_only_seen_and_no_local_deletion_when_story_disappears(tmp_path: Path, monkeypatch):

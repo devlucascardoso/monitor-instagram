@@ -2,7 +2,7 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from status import _build_weekly_trend, build_status_snapshot
+from monitor_instagram.status import _build_weekly_trend, build_status_snapshot
 
 
 def _write(path: Path, payload: dict):

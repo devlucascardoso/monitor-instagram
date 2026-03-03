@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Set
 
-from reporting import LOGGER
+from .reporting import LOGGER
 
 
 def _utc_now_iso() -> str:

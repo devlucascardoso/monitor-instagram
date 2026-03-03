@@ -39,7 +39,7 @@ playwright install chromium
 1. **Runtime config:**
 
 ```powershell
-Copy-Item .\config.example.json .\config.json
+Copy-Item .\examples\config.example.json .\config.json
 ```
 
 Edit `config.json` with the profiles you want to monitor.
@@ -48,13 +48,13 @@ Edit `config.json` with the profiles you want to monitor.
 
 ```json
 {
-  "$schema": "./config.schema.json",
+  "$schema": "./examples/config.schema.json",
   "profiles": ["some_username"],
   "categories": ["stories"]
 }
 ```
 
-> **Tip:** The `$schema` property enables auto-complete and validation in VS Code and other editors. See `config.example.json` for a full example with all options.
+> **Tip:** The `$schema` property enables auto-complete and validation in VS Code and other editors. See `examples/config.example.json` for a full example with all options.
 
 Key alert settings:
 
@@ -74,7 +74,7 @@ Key observability settings:
 2. **Optional variables (`.env`):**
 
 ```powershell
-Copy-Item .\.env.example .\.env
+Copy-Item .\.examples\.env.example .\.env
 ```
 
 Fill in only what you use:
@@ -94,19 +94,19 @@ python instagram_downloader.py
 Via wrapper (recommended for operations):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job.ps1
 ```
 
 Run without showing a console window (background; logs still go to `runs/job_logs`):
 
 ```powershell
-wscript .\run_stories_job_silent.vbs
+wscript ..\scripts\windows\run_stories_job_silent.vbs
 ```
 
 Continuous loop (optional "ghosting" mode, runs repeatedly):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
 ```
 
 Quick status check (no need to open logs):
@@ -132,19 +132,19 @@ Scheduled tasks created by the wrapper use `-WindowStyle Hidden`, so runs do not
 Register task 2x/day (default: 10:00 and 22:00) + logon:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Force
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -Force
 ```
 
 Register hourly task (e.g. every 1h) + logon:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
 ```
 
 Register without logon trigger:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\register_stories_task.ps1 -AddLogonTrigger:$false -Force
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -AddLogonTrigger:$false -Force
 ```
 
 ### Key Parameters (`register_stories_task.ps1`)
@@ -229,7 +229,7 @@ Digests:
 - Custom example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
+powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
 ```
 
 ## Project Structure
@@ -273,4 +273,4 @@ Local/sensitive files must not be committed:
 - `.env`
 - `downloads/`, `runs/`, `state/`
 
-Use `config.example.json` and `.env.example` as templates.
+Use `examples/config.example.json` and `examples/.env.example` as templates.

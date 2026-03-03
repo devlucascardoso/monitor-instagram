@@ -1,7 +1,7 @@
 import os
 from types import SimpleNamespace
 
-import download
+import monitor_instagram.download as download
 
 
 class _Resp:

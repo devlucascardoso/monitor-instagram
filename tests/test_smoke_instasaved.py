@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from extractors.instasaved import extract_items_instasaved_stories_api
+from monitor_instagram.extractors.instasaved import extract_items_instasaved_stories_api
 
 
 @pytest.mark.smoke

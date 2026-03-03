@@ -4,8 +4,8 @@ import argparse
 import json
 import sys
 
-from main import main
-from status import build_status_snapshot, render_status_text
+from .main import main
+from .status import build_status_snapshot, render_status_text
 
 __version__ = "0.1.0"
 
@@ -100,12 +100,12 @@ def cli(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "alert-preview":
-        from alerts import render_alert_preview
+        from .alerts import render_alert_preview
         print(render_alert_preview(language=args.lang))
         return 0
 
     if args.command == "test-notify":
-        from alerts import send_test_notification
+        from .alerts import send_test_notification
         from dotenv import load_dotenv
         try:
             load_dotenv()
@@ -122,7 +122,7 @@ def cli(argv: list[str] | None = None) -> int:
 
     if args.command == "digest":
         from pathlib import Path
-        from config_runtime import load_config
+        from .config_runtime import load_config
         cfg = load_config(args.config)
         state_dir = Path(cfg.get("state_dir", "./state"))
         digest_path = state_dir / "last_daily_digest.txt"

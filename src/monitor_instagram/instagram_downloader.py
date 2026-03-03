@@ -8,7 +8,7 @@ New code should import directly from the defining module instead.
 import sys
 
 # -- config_runtime ----------------------------------------------------------
-from config_runtime import (
+from .config_runtime import (
     ALLOWED_CATEGORIES,
     ALLOWED_STORY_PROVIDERS,
     MISSION_CATEGORY,
@@ -19,14 +19,14 @@ from config_runtime import (
 )
 
 # -- download ----------------------------------------------------------------
-from download import download_file, guess_extension as _guess_extension
+from .download import download_file, guess_extension as _guess_extension
 
 # -- extractors --------------------------------------------------------------
-from extractors.anonyig import (
+from .extractors.anonyig import (
     _extract_items_from_anonyig_story_payload,
     extract_items_anonyig_playwright,
 )
-from extractors.common import (
+from .extractors.common import (
     BLOCKED_DOWNLOAD_HOST_TOKENS,
     KNOWN_MEDIA_HOST_TOKENS,
     MEDIA_EXTENSIONS,
@@ -48,13 +48,13 @@ from extractors.common import (
     _sanitize_username,
     build_dedupe_key,
 )
-from extractors.instasaved import extract_items_instasaved_stories_api
+from .extractors.instasaved import extract_items_instasaved_stories_api
 
 # -- main --------------------------------------------------------------------
-from main import extract_story_items, main
+from .main import extract_story_items, main
 
 # -- reporting ---------------------------------------------------------------
-from reporting import (
+from .reporting import (
     LOGGER,
     ProfileRunStats,
     configure_logging as _configure_logging,
@@ -63,14 +63,14 @@ from reporting import (
 )
 
 # -- state -------------------------------------------------------------------
-from state_store import exclusive_lock as _exclusive_lock
-from state_store import load_seen_keys, save_seen_keys
+from .state_store import exclusive_lock as _exclusive_lock
+from .state_store import load_seen_keys, save_seen_keys
 
 # -- status ------------------------------------------------------------------
-from status import build_status_snapshot, render_status_text
+from .status import build_status_snapshot, render_status_text
 
 # -- cli (delegated) ---------------------------------------------------------
-from cli import cli
+from .cli import cli
 
 
 # Legacy wrapper functions kept for backward compat ----------------------------

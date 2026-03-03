@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from config_runtime import load_config
+from .config_runtime import load_config
 
 
 def _safe_read_json(path: Path) -> dict[str, Any] | None:
