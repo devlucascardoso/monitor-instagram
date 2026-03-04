@@ -1007,15 +1007,48 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             break
         }
 
-        $process = Start-Process `
-            -FilePath $PythonExe `
-            -ArgumentList @("instagram_downloader.py") `
-            -WorkingDirectory $resolvedProjectRoot `
-            -WindowStyle Hidden `
-            -Wait `
-            -PassThru `
-            -RedirectStandardOutput $stdoutFile `
-            -RedirectStandardError $stderrFile
+        $processFilePath = $PythonExe
+        $processArgs = @("instagram_downloader.py")
+
+        $isWindowsPlatform = $false
+        if (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) {
+            $isWindowsPlatform = [bool]$IsWindows
+        } elseif ($env:OS -eq "Windows_NT") {
+            $isWindowsPlatform = $true
+        }
+
+        # In tests on Windows we pass a `.cmd` fake python. Start-Process cannot execute `.cmd` directly with
+        # output redirection reliably; use `cmd.exe /c` in that case.
+        if ($isWindowsPlatform) {
+            try {
+                $ext = [System.IO.Path]::GetExtension([string]$PythonExe).ToLowerInvariant()
+            } catch {
+                $ext = ""
+            }
+            if ($ext -in @(".cmd", ".bat")) {
+                $cmdExe = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
+                $processFilePath = $cmdExe
+                $quoted = ('"{0}"' -f ([string]$PythonExe).Replace('"', '""'))
+                $processArgs = @("/d", "/s", "/c", "$quoted instagram_downloader.py")
+            }
+        }
+
+        $startProcessParams = @{
+            FilePath               = $processFilePath
+            ArgumentList           = $processArgs
+            WorkingDirectory      = $resolvedProjectRoot
+            Wait                  = $true
+            PassThru              = $true
+            RedirectStandardOutput = $stdoutFile
+            RedirectStandardError  = $stderrFile
+        }
+
+        # `-WindowStyle` is Windows-only; pwsh on Linux/macOS will throw if it's provided.
+        if ($isWindowsPlatform) {
+            $startProcessParams.WindowStyle = "Hidden"
+        }
+
+        $process = Start-Process @startProcessParams
 
         $finalExitCode = $process.ExitCode
 
