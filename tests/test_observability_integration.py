@@ -71,7 +71,8 @@ def _prepare_project(tmp_path: Path, observability: dict, alerts: dict | None = 
     (project_dir / "downloads").mkdir(parents=True, exist_ok=True)
     (project_dir / "scripts" / "windows").mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job.ps1", project_dir / "run_stories_job.ps1")
+    # The wrapper entrypoint is a root-level shim that delegates into scripts/windows/.
+    shutil.copy2(REPO_ROOT / "run_stories_job.ps1", project_dir / "run_stories_job.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability.ps1", project_dir / "observability.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "run_stories_job_impl.ps1", project_dir / "scripts" / "windows" / "run_stories_job.ps1")
     shutil.copy2(REPO_ROOT / "scripts" / "windows" / "observability_impl.ps1", project_dir / "scripts" / "windows" / "observability.ps1")
