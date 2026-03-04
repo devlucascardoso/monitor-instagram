@@ -1,8 +1,9 @@
 # Backward-compatibility shim.
-# Implementation lives in scripts/windows/register_stories_task.ps1.
+# Implementation lives in register_stories_task_impl.ps1.
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),
+    [string]$LauncherPath = "",
     [ValidateSet("TwiceDaily", "Hourly")]
     [string]$Schedule = "TwiceDaily",
     [string[]]$AtTimes = @("10:00", "22:00"),

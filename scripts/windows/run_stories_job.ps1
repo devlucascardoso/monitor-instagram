@@ -1,5 +1,5 @@
 # Backward-compatibility shim.
-# Implementation lives in scripts/windows/run_stories_job.ps1.
+# Implementation lives in run_stories_job_impl.ps1.
 param(
     [string]$ProjectRoot = $PSScriptRoot,
     [string]$PythonExe = "python",
@@ -7,13 +7,14 @@ param(
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
     [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [long]$MinFreeBytes = 2GB,
     [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$targetScript = Join-Path $PSScriptRoot "scripts\windows\run_stories_job.ps1"
+$targetScript = Join-Path $PSScriptRoot "run_stories_job_impl.ps1"
 if (-not (Test-Path -LiteralPath $targetScript)) {
     throw "Script alvo nao encontrado: '$targetScript'"
 }
@@ -25,6 +26,7 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
     -MaxAttempts $MaxAttempts `
     -BackoffSeconds $BackoffSeconds `
     -ZeroExtractedConsecutiveAlertThreshold $ZeroExtractedConsecutiveAlertThreshold `
+    -MinFreeBytes $MinFreeBytes `
     -DryRun:$DryRun
 
 exit $LASTEXITCODE

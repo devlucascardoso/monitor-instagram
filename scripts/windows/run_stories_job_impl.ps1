@@ -1007,13 +1007,17 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             break
         }
 
-        Push-Location $resolvedProjectRoot
-        try {
-            & $PythonExe "instagram_downloader.py" 1>$stdoutFile 2>$stderrFile
-            $finalExitCode = $LASTEXITCODE
-        } finally {
-            Pop-Location
-        }
+        $process = Start-Process `
+            -FilePath $PythonExe `
+            -ArgumentList @("instagram_downloader.py") `
+            -WorkingDirectory $resolvedProjectRoot `
+            -WindowStyle Hidden `
+            -Wait `
+            -PassThru `
+            -RedirectStandardOutput $stdoutFile `
+            -RedirectStandardError $stderrFile
+
+        $finalExitCode = $process.ExitCode
 
         if (Test-Path $stdoutFile) {
             Get-Content -Path $stdoutFile -Encoding UTF8 | ForEach-Object {
