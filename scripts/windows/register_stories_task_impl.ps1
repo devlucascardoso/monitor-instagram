@@ -27,9 +27,15 @@ $resolvedLauncherPath = ""
 if (-not [string]::IsNullOrWhiteSpace($LauncherPath) -and (Test-Path -LiteralPath $LauncherPath)) {
     $resolvedLauncherPath = (Resolve-Path -Path $LauncherPath).Path
 } else {
-    $candidateVbs = Join-Path (Split-Path -Path $resolvedWrapperPath -Parent) "run_stories_job_silent.vbs"
-    if (Test-Path -LiteralPath $candidateVbs) {
-        $resolvedLauncherPath = (Resolve-Path -Path $candidateVbs).Path
+    $candidateLaunchers = @(
+        (Join-Path (Split-Path -Path $resolvedWrapperPath -Parent) "run_stories_job_silent.vbs"),
+        (Join-Path $PSScriptRoot "run_stories_job_silent.vbs")
+    )
+    foreach ($candidateVbs in $candidateLaunchers) {
+        if (Test-Path -LiteralPath $candidateVbs) {
+            $resolvedLauncherPath = (Resolve-Path -Path $candidateVbs).Path
+            break
+        }
     }
 }
 
@@ -76,7 +82,7 @@ $triggerSummary = ""
 $taskDescription = ""
 
 if ($Schedule -eq "TwiceDaily") {
-    $uniqueTimes = $AtTimes | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique
+    $uniqueTimes = @($AtTimes | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
     if (-not $uniqueTimes -or $uniqueTimes.Count -lt 1) {
         throw "AtTimes precisa ter pelo menos um horario quando Schedule=TwiceDaily."
     }
