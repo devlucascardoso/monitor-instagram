@@ -49,6 +49,7 @@ def _extract_items_from_instasaved_story_payload(payload: object, username: str)
             {
                 "provider": "instasaved",
                 "category": MISSION_CATEGORY,
+                "source": "instasaved_api_stories",
                 "username": clean_username,
                 "instagram_url": "",
                 "download_url": media_url,

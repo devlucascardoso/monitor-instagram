@@ -57,6 +57,7 @@ def test_append_only_seen_and_no_local_deletion_when_story_disappears(tmp_path: 
                 {
                     "provider": "instasaved",
                     "category": "stories",
+                    "source": "instasaved_api_stories",
                     "username": "example_profile",
                     "download_url": "https://scontent.cdninstagram.com/v/t51.82787-15/123.jpg?ig_cache_key=MTE%3D.3-ccb7-5",
                     "media_type": "image",
@@ -66,12 +67,14 @@ def test_append_only_seen_and_no_local_deletion_when_story_disappears(tmp_path: 
             {"instasaved": 1, "anonyig": 0},
             [],
             {"instasaved": "ok", "anonyig": "no_stories"},
+            {},
         ),
         (
             [],
             {"instasaved": 0, "anonyig": 0},
             [],
             {"instasaved": "no_stories", "anonyig": "no_stories"},
+            {},
         ),
     ]
 
@@ -95,3 +98,51 @@ def test_append_only_seen_and_no_local_deletion_when_story_disappears(tmp_path: 
     seen_after_second_run = load_seen_keys(seen_path)
     assert seen_after_second_run == seen_after_first_run
     assert preexisting_local_file.exists()
+
+
+def test_story_flow_does_not_download_post_items(tmp_path: Path, monkeypatch):
+    output_dir = tmp_path / "downloads"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True)
+
+    downloaded = []
+
+    def _fake_download(*_args, **_kwargs):
+        downloaded.append(_args)
+        return True
+
+    def _fake_extract_story_items(**_kwargs):
+        return (
+            [
+                {
+                    "provider": "anonyig",
+                    "category": "posts",
+                    "source": "anonyig_api_posts",
+                    "username": "example_profile",
+                    "download_url": "https://cdn.example.test/post.mp4",
+                    "media_type": "video",
+                    "media_fingerprint": "post:123:1",
+                }
+            ],
+            {"anonyig": 1},
+            [],
+            {"anonyig": "ok"},
+            {},
+        )
+
+    monkeypatch.setattr(stories_main, "extract_story_items", _fake_extract_story_items)
+    monkeypatch.setattr(stories_main, "download_file", _fake_download)
+    stats = stories_main._process_profile(
+        username="example_profile",
+        cfg={"headless": True},
+        providers=["anonyig"],
+        state_dir=state_dir,
+        output_dir=output_dir,
+        timeout_ms=1000,
+        download_timeout_s=1,
+        download_retries=1,
+        extract_retries=1,
+    )
+
+    assert downloaded == []
+    assert stats.downloaded == 0

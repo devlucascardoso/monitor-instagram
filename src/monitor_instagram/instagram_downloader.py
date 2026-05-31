@@ -89,7 +89,7 @@ def extract_items_instasaved(*, username: str, category: str, timeout_s: int):
 def extract_items_with_fallback(*, username: str, category: str, headless: bool, timeout_ms: int):
     if category != MISSION_CATEGORY:
         return []
-    items, _, _, _ = extract_story_items(
+    items, _, _, _, _ = extract_story_items(
         username=username,
         headless=headless,
         timeout_ms=timeout_ms,

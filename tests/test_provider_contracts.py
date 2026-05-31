@@ -23,6 +23,7 @@ def test_instasaved_contract_parser_with_fixture_payload():
     assert all(item["provider"] == "instasaved" for item in items)
     assert all(item["category"] == "stories" for item in items)
     assert all(item["username"] == "Example_User" for item in items)
+    assert all(item["source"] == "instasaved_api_stories" for item in items)
     assert all(item["download_url"].startswith("http") for item in items)
     assert {item["story_pk"] for item in items} == {"3837644797574432947", "7777777777777777"}
 
@@ -35,6 +36,7 @@ def test_anonyig_contract_parser_with_fixture_payload():
     assert all(item["provider"] == "anonyig" for item in items)
     assert all(item["category"] == "stories" for item in items)
     assert all(item["username"] == "Example_User" for item in items)
+    assert all(item["source"] == "anonyig_api_stories" for item in items)
     assert all(item["download_url"].startswith("http") for item in items)
     assert {item["story_pk"] for item in items} == {"3837644797574432947", "9999999999999999"}
     assert {item["media_type"] for item in items} == {"image", "video"}

@@ -1,6 +1,7 @@
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Dict, List, Tuple
 
 from .config_runtime import (
@@ -14,13 +15,16 @@ from .download import download_file, guess_extension
 from .extractors.anonyig import extract_items_anonyig_playwright_diagnostic
 from .extractors.common import _build_candidate_fingerprints, _dedupe_items, _sanitize_username, build_dedupe_key
 from .extractors.instasaved import extract_items_instasaved_stories_api
-from .reporting import LOGGER, ProfileRunStats, configure_logging, utc_now_iso, write_run_report
+from .reporting import LOGGER, ProfileRunStats, build_story_item_trace
+from .reporting import configure_logging, utc_now_iso, write_run_report
 from .state_store import exclusive_lock, load_seen_keys, save_seen_keys
+from .story_policy import classify_story_item_acceptance
 
 
 PROVIDER_STATUS_VALUES = {"ok", "no_stories", "not_found", "timeout", "blocked", "provider_error", "unknown"}
 PROFILE_STATUS_VALUES = {"ok", "no_stories", "not_found_confirmed", "provider_issue", "inconclusive", "unknown"}
 PROVIDER_ISSUE_STATUSES = {"timeout", "blocked", "provider_error", "unknown"}
+PROVIDER_CONFIRMED_STATUSES = {"ok", "no_stories", "not_found"}
 
 
 def _classify_provider_status(*, item_count: int, error: str | None) -> str:
@@ -81,9 +85,62 @@ def _build_profile_status_counts(profile_stats: List[ProfileRunStats]) -> Dict[s
     return counts
 
 
+def _build_provider_metric(*, elapsed_s: float, status: str, error: str | None) -> Dict[str, object]:
+    return {
+        "duration_ms": int(round(elapsed_s * 1000)),
+        "status": status,
+        "error": error,
+    }
+
+
+def _should_stop_story_provider_fallback(*, item_count: int, status: str) -> bool:
+    return item_count > 0 or status in PROVIDER_CONFIRMED_STATUSES
+
+
+def _extract_instasaved_story_items(
+    *, username: str, timeout_s: int, extract_retries: int
+) -> Tuple[List[dict], str | None]:
+    return extract_items_instasaved_stories_api(
+        username=username,
+        timeout_s=timeout_s,
+        retries=max(1, int(extract_retries)),
+    )
+
+
+def _extract_anonyig_story_items(*, username: str, headless: bool, timeout_ms: int) -> Tuple[List[dict], str | None]:
+    try:
+        return extract_items_anonyig_playwright_diagnostic(
+            username=username,
+            category=MISSION_CATEGORY,
+            headless=headless,
+            timeout_ms=timeout_ms,
+        )
+    except Exception as exc:
+        return [], f"anonyig provider error: {exc}"
+
+
+def _extract_items_from_story_provider(
+    *, provider: str, username: str, headless: bool, timeout_ms: int, timeout_s: int, extract_retries: int
+) -> Tuple[List[dict], str | None]:
+    if provider == "instasaved":
+        return _extract_instasaved_story_items(
+            username=username,
+            timeout_s=timeout_s,
+            extract_retries=extract_retries,
+        )
+    if provider == "anonyig":
+        return _extract_anonyig_story_items(username=username, headless=headless, timeout_ms=timeout_ms)
+    return [], f"Provider invalido: {provider!r}. Esperado um de {ALLOWED_STORY_PROVIDERS!r}"
+
+
+def _format_provider_error(provider: str, error: str) -> str:
+    prefix = "instasaved: " if provider == "instasaved" else ""
+    return f"{prefix}{error}"
+
+
 def extract_story_items(
     *, username: str, headless: bool, timeout_ms: int, providers: List[str], extract_retries: int
-) -> Tuple[List[dict], Dict[str, int], List[str], Dict[str, str]]:
+) -> Tuple[List[dict], Dict[str, int], List[str], Dict[str, str], Dict[str, Dict[str, object]]]:
     clean_username = _sanitize_username(username)
     timeout_s = max(5, int(timeout_ms / 1000))
 
@@ -91,41 +148,33 @@ def extract_story_items(
     provider_counts: Dict[str, int] = {}
     extractor_errors: List[str] = []
     provider_statuses: Dict[str, str] = {}
+    provider_metrics: Dict[str, Dict[str, object]] = {}
 
     for provider in providers:
-        if provider == "instasaved":
-            items, error = extract_items_instasaved_stories_api(
-                username=clean_username,
-                timeout_s=timeout_s,
-                retries=max(1, int(extract_retries)),
-            )
-            provider_counts[provider] = len(items)
-            if error:
-                extractor_errors.append(f"instasaved: {error}")
-            provider_statuses[provider] = _classify_provider_status(item_count=len(items), error=error)
-            all_items.extend(items)
-            continue
+        started = perf_counter()
+        items, error = _extract_items_from_story_provider(
+            provider=provider,
+            username=clean_username,
+            headless=headless,
+            timeout_ms=timeout_ms,
+            timeout_s=timeout_s,
+            extract_retries=extract_retries,
+        )
+        status = _classify_provider_status(item_count=len(items), error=error)
+        provider_counts[provider] = len(items)
+        provider_statuses[provider] = status
+        provider_metrics[provider] = _build_provider_metric(
+            elapsed_s=perf_counter() - started,
+            status=status,
+            error=error,
+        )
+        if error:
+            extractor_errors.append(_format_provider_error(provider, error))
+        all_items.extend(items)
+        if _should_stop_story_provider_fallback(item_count=len(items), status=status):
+            break
 
-        if provider == "anonyig":
-            try:
-                items, error = extract_items_anonyig_playwright_diagnostic(
-                    username=clean_username,
-                    category=MISSION_CATEGORY,
-                    headless=headless,
-                    timeout_ms=timeout_ms,
-                )
-                provider_counts[provider] = len(items)
-                if error:
-                    extractor_errors.append(error)
-                provider_statuses[provider] = _classify_provider_status(item_count=len(items), error=error)
-                all_items.extend(items)
-            except Exception as exc:
-                provider_counts[provider] = 0
-                error = f"anonyig provider error: {exc}"
-                extractor_errors.append(error)
-                provider_statuses[provider] = _classify_provider_status(item_count=0, error=error)
-
-    return _dedupe_items(all_items), provider_counts, extractor_errors, provider_statuses
+    return _dedupe_items(all_items), provider_counts, extractor_errors, provider_statuses, provider_metrics
 
 
 def _process_profile(
@@ -146,7 +195,7 @@ def _process_profile(
     seen_path = state_dir / f"{clean_username}_{MISSION_CATEGORY}_seen.json"
     seen = load_seen_keys(seen_path)
 
-    extracted_items, provider_counts, extractor_errors, provider_statuses = extract_story_items(
+    extracted_items, provider_counts, extractor_errors, provider_statuses, provider_metrics = extract_story_items(
         username=clean_username,
         headless=bool(cfg.get("headless", True)),
         timeout_ms=timeout_ms,
@@ -156,6 +205,7 @@ def _process_profile(
 
     stats.providers = provider_counts
     stats.provider_statuses = provider_statuses
+    stats.provider_metrics = provider_metrics
     stats.extractor_errors = extractor_errors
     stats.extracted = len(extracted_items)
     stats.profile_status = _resolve_profile_status(
@@ -165,6 +215,11 @@ def _process_profile(
     stats.provider_outcomes = {}
 
     for item in extracted_items:
+        accepted, rejection_reason = classify_story_item_acceptance(item)
+        if not accepted:
+            stats.item_traces.append(build_story_item_trace(item, disposition=rejection_reason))
+            continue
+
         provider_name = str(item.get("provider", "unknown")).strip().lower()
         if not provider_name:
             provider_name = "unknown"
@@ -181,10 +236,12 @@ def _process_profile(
 
         media_url = item.get("download_url")
         if not isinstance(media_url, str) or not media_url:
+            stats.item_traces.append(build_story_item_trace(item, disposition="ignored_missing_url"))
             continue
 
         fingerprints = _build_candidate_fingerprints(item, media_url)
         if not fingerprints:
+            stats.item_traces.append(build_story_item_trace(item, disposition="ignored_missing_fingerprint"))
             continue
         dedupe_keys = [
             build_dedupe_key(
@@ -197,6 +254,7 @@ def _process_profile(
         if any(key in seen for key in dedupe_keys):
             stats.skipped_seen += 1
             provider_metrics["skipped_seen"] += 1
+            stats.item_traces.append(build_story_item_trace(item, disposition="skipped_seen"))
             continue
 
         now = datetime.now()
@@ -217,9 +275,11 @@ def _process_profile(
                 seen.add(key)
             stats.downloaded += 1
             provider_metrics["downloaded"] += 1
+            stats.item_traces.append(build_story_item_trace(item, disposition="downloaded", filename=filename))
         else:
             stats.failed_downloads += 1
             provider_metrics["failed_downloads"] += 1
+            stats.item_traces.append(build_story_item_trace(item, disposition="failed_download", filename=filename))
 
     save_seen_keys(seen_path, seen)
     stats.finished_at = utc_now_iso()
@@ -259,6 +319,21 @@ def _build_run_report(
         "providers": providers,
         "log_file": str(log_file),
     }
+
+
+def _log_story_profile_stats(stats: ProfileRunStats) -> None:
+    LOGGER.info(
+        "%s | %s: status=%s extraidos=%s provedores=%s provider_status=%s novos=%s skipped=%s falhas=%s",
+        stats.username,
+        MISSION_CATEGORY,
+        stats.profile_status,
+        stats.extracted,
+        stats.providers,
+        stats.provider_statuses,
+        stats.downloaded,
+        stats.skipped_seen,
+        stats.failed_downloads,
+    )
 
 
 def main() -> int:
@@ -311,19 +386,7 @@ def main() -> int:
                     extract_retries=extract_retries,
                 )
                 profile_stats.append(stats)
-
-                LOGGER.info(
-                    "%s | %s: status=%s extraidos=%s provedores=%s provider_status=%s novos=%s skipped=%s falhas=%s",
-                    stats.username,
-                    MISSION_CATEGORY,
-                    stats.profile_status,
-                    stats.extracted,
-                    stats.providers,
-                    stats.provider_statuses,
-                    stats.downloaded,
-                    stats.skipped_seen,
-                    stats.failed_downloads,
-                )
+                _log_story_profile_stats(stats)
     except RuntimeError as exc:
         LOGGER.error("Execucao abortada: %s", exc)
         return 2
