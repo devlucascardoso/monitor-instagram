@@ -186,7 +186,7 @@ def test_anonyig_diagnostic_returns_api_items_when_payloads_present(monkeypatch)
     assert len(items) == 2
 
 
-def test_anonyig_diagnostic_dom_fallback_when_no_api_items(monkeypatch):
+def test_anonyig_diagnostic_ignores_dom_links_when_no_api_items(monkeypatch):
     page = _DummyPage(
         markers={"blocked": False, "notFound": False},
         payloads=[{"message": ""}],
@@ -198,8 +198,7 @@ def test_anonyig_diagnostic_dom_fallback_when_no_api_items(monkeypatch):
         username="u", category="stories", headless=True, timeout_ms=1000
     )
     assert err is None
-    assert len(items) == 2
-    assert all("download_url" in x for x in items)
+    assert items == []
 
 
 def test_anonyig_diagnostic_provider_error_from_payload_message(monkeypatch):

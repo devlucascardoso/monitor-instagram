@@ -71,6 +71,7 @@ def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> L
             {
                 "provider": "anonyig",
                 "category": MISSION_CATEGORY,
+                "source": "anonyig_api_stories",
                 "username": clean_username,
                 "instagram_url": "",
                 "download_url": media_url,
@@ -187,28 +188,7 @@ def extract_items_anonyig_playwright_diagnostic(
                         return [], f"anonyig blocked: {msg}"
                     return [], f"anonyig provider error: {msg}"
 
-                links = page.locator("a[href*='media.anonyig.com/get']")
-                dom_items: List[dict] = []
-                for idx in range(links.count()):
-                    href = links.nth(idx).get_attribute("href")
-                    if not href:
-                        continue
-                    candidate = urljoin(page.url, href)
-                    if not _is_likely_media_url(candidate):
-                        continue
-                    dom_items.append(
-                        {
-                            "provider": "anonyig",
-                            "category": MISSION_CATEGORY,
-                            "username": clean_username,
-                            "instagram_url": "",
-                            "download_url": candidate,
-                            "media_type": _infer_media_type_from_url(candidate),
-                            "media_fingerprint": _extract_media_fingerprint_from_url(candidate),
-                        }
-                    )
-
-                return _dedupe_items(dom_items), None
+                return [], None
             finally:
                 browser.close()
     except KeyboardInterrupt:
