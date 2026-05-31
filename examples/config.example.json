@@ -10,10 +10,27 @@
   "categories": [
     "stories"
   ],
+  "category_profiles": {
+    "stories": [
+      "example_profile_1",
+      "example_profile_2"
+    ],
+    "posts": "all"
+  },
   "provider_preference": [
-    "instasaved",
-    "anonyig"
+    "anonyig",
+    "instasaved"
   ],
+  "posts": {
+    "enabled": false,
+    "lookback_days": 3,
+    "since": null,
+    "until": null,
+    "max_pages": 2,
+    "max_items_per_profile": 30,
+    "download_unknown_date": false,
+    "old_non_pinned_streak_limit": 12
+  },
   "headless": true,
   "timeouts": {
     "page_load_ms": 30000,

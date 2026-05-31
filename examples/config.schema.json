@@ -41,7 +41,7 @@
         },
         "categories": {
             "type": "array",
-            "description": "Content categories to download. Currently only 'stories' is active.",
+            "description": "Content categories to download. Stories are stable; posts are MVP via AnonyIG only.",
             "items": {
                 "type": "string",
                 "enum": [
@@ -55,6 +55,26 @@
                 "stories"
             ]
         },
+        "category_profiles": {
+            "type": "object",
+            "description": "Optional per-category profile lists. When omitted for a category, the top-level profiles list is used.",
+            "additionalProperties": false,
+            "properties": {
+                "stories": {
+                    "$ref": "#/definitions/categoryProfileSelection"
+                },
+                "posts": {
+                    "$ref": "#/definitions/categoryProfileSelection"
+                },
+                "highlights": {
+                    "$ref": "#/definitions/categoryProfileSelection"
+                },
+                "reels": {
+                    "$ref": "#/definitions/categoryProfileSelection"
+                }
+            },
+            "default": {}
+        },
         "provider_preference": {
             "type": "array",
             "description": "Ordered list of extraction providers to try.",
@@ -66,9 +86,68 @@
                 ]
             },
             "default": [
-                "instasaved",
-                "anonyig"
+                "anonyig",
+                "instasaved"
             ]
+        },
+        "posts": {
+            "type": "object",
+            "description": "Posts downloader settings. MVP supports recurring lookback only; since/until backfill is reserved.",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "default": false
+                },
+                "lookback_days": {
+                    "type": "integer",
+                    "description": "Recurring posts window in days.",
+                    "default": 3,
+                    "minimum": 1,
+                    "maximum": 30
+                },
+                "since": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Reserved for explicit backfill. Keep null in MVP.",
+                    "default": null,
+                    "format": "date"
+                },
+                "until": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Reserved for explicit backfill. Keep null in MVP.",
+                    "default": null,
+                    "format": "date"
+                },
+                "max_pages": {
+                    "type": "integer",
+                    "default": 2,
+                    "minimum": 1,
+                    "maximum": 5
+                },
+                "max_items_per_profile": {
+                    "type": "integer",
+                    "default": 30,
+                    "minimum": 1,
+                    "maximum": 100
+                },
+                "download_unknown_date": {
+                    "type": "boolean",
+                    "default": false
+                },
+                "old_non_pinned_streak_limit": {
+                    "type": "integer",
+                    "description": "Stop pagination after this many consecutive non-pinned posts older than the window.",
+                    "default": 12,
+                    "minimum": 1,
+                    "maximum": 100
+                }
+            },
+            "additionalProperties": false
         },
         "headless": {
             "type": "boolean",
@@ -253,8 +332,29 @@
                             ]
                         }
                     },
-                    "additionalProperties": false
+    "additionalProperties": false,
+    "definitions": {
+        "categoryProfileSelection": {
+            "oneOf": [
+                {
+                    "const": "all",
+                    "description": "Use all usernames from top-level profiles."
+                },
+                {
+                    "$ref": "#/definitions/profileList"
                 }
+            ]
+        },
+        "profileList": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            },
+            "minItems": 1
+        }
+    }
+}
             },
             "additionalProperties": false
         },

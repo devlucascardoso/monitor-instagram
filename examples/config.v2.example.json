@@ -1,0 +1,83 @@
+{
+  "version": 2,
+  "app": {
+    "download_dir": "./downloads",
+    "state_dir": "./state",
+    "log_dir": "./runs/logs",
+    "language": "pt-BR"
+  },
+  "profiles": [
+    {
+      "username": "ocriptomestre",
+      "stories": true,
+      "posts": false
+    },
+    {
+      "username": "elidiosegundo",
+      "stories": true,
+      "posts": false
+    },
+    {
+      "username": "bruno_perini",
+      "stories": false,
+      "posts": true
+    }
+  ],
+  "schedule": {
+    "stories": {
+      "enabled": true,
+      "frequency": "hourly",
+      "interval_hours": 1
+    },
+    "posts": {
+      "enabled": true,
+      "frequency": "daily",
+      "times": [
+        "09:00",
+        "21:00"
+      ]
+    }
+  },
+  "posts": {
+    "lookback_days": 3,
+    "max_pages": 1,
+    "max_items_per_profile": 30,
+    "download_unknown_date": false,
+    "old_non_pinned_streak_limit": 12
+  },
+  "advanced": {
+    "headless": true,
+    "providers": {
+      "stories": [
+        "anonyig",
+        "instasaved"
+      ],
+      "posts": [
+        "anonyig"
+      ]
+    },
+    "timeouts": {
+      "page_load_ms": 30000,
+      "download_ms": 30000,
+      "download_retries": 4,
+      "extract_retries": 2
+    },
+    "operational": {
+      "lock_file": ".stories_downloader.lock",
+      "lock_stale_minutes": 180
+    },
+    "observability": {
+      "daily_summary": {
+        "enabled": true,
+        "output_dir": "./runs/daily",
+        "formats": [
+          "json",
+          "csv"
+        ],
+        "backfill_on_start": true,
+        "backfill_days": 14,
+        "only_if_runs_exist": true
+      }
+    }
+  }
+}

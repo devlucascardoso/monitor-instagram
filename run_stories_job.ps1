@@ -2,6 +2,7 @@
 # Implementation lives in scripts/windows/run_stories_job.ps1.
 param(
     [string]$ProjectRoot = $PSScriptRoot,
+    [string]$ConfigPath = "config.json",
     [string]$PythonExe = "python",
     [string]$EnvFile = ".env",
     [int]$MaxAttempts = 3,
@@ -20,6 +21,7 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
 
 & $targetScript `
     -ProjectRoot $ProjectRoot `
+    -ConfigPath $ConfigPath `
     -PythonExe $PythonExe `
     -EnvFile $EnvFile `
     -MaxAttempts $MaxAttempts `

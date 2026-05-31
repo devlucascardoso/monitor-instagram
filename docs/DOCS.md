@@ -1,14 +1,15 @@
-# monitor-instagram (stories-only) - Full Documentation
+# monitor-instagram - Full Documentation
 
 This document contains detailed technical information, setup, and usage guides for the monitor-instagram project.
 
 ## How It Works (Overview)
 
 1. Extracts stories using configured providers (`instasaved`, `anonyig`).
-2. Deduplicates via stable fingerprint + persisted state in `state/*_stories_seen.json`.
-3. Downloads only new media.
-4. Generates log (`runs/logs/stories_run_*.log`) and JSON report (`runs/logs/stories_run_*.json`).
-5. Wrapper (`run_stories_job.ps1`) adds retry/backoff, alerts, and optional heartbeat.
+2. Optionally extracts recent profile posts via AnonyIG when `posts.enabled=true`.
+3. Deduplicates via stable fingerprint + persisted state in `state/*_stories_seen.json` and `state/*_posts_seen.json`.
+4. Downloads only new media.
+5. Generates log (`runs/logs/stories_run_*.log`) and JSON report (`runs/logs/stories_run_*.json`).
+6. Wrapper (`run_stories_job.ps1`) adds retry/backoff, alerts, and optional heartbeat.
 
 ## Requirements
 
@@ -54,6 +55,58 @@ Edit `config.json` with the profiles you want to monitor.
 }
 ```
 
+### Config v2 Preview
+
+The runtime still accepts the legacy shape above, but the recommended shape for future desktop/executable UX is `config.v2`.
+It keeps each profile and its download choices in one place:
+
+```json
+{
+  "version": 2,
+  "app": {
+    "download_dir": "./downloads",
+    "language": "pt-BR"
+  },
+  "profiles": [
+    {"username": "ocriptomestre", "stories": true, "posts": false},
+    {"username": "bruno_perini", "stories": false, "posts": true}
+  ],
+  "schedule": {
+    "stories": {"enabled": true, "frequency": "hourly", "interval_hours": 1},
+    "posts": {"enabled": true, "frequency": "daily", "times": ["09:00", "21:00"]}
+  },
+  "posts": {
+    "lookback_days": 3,
+    "max_items_per_profile": 30
+  }
+}
+```
+
+Migrate an existing config:
+
+```powershell
+monitor-instagram config migrate --input config.json --output config.v2.json
+```
+
+Use `category_profiles` when each content type should monitor a different profile set:
+
+```json
+{
+  "profiles": ["fallback_profile"],
+  "categories": ["stories", "posts"],
+  "category_profiles": {
+    "stories": ["ocriptomestre", "elidiosegundo"],
+    "posts": "all"
+  },
+  "posts": {
+    "enabled": true
+  }
+}
+```
+
+Use `"all"` to monitor every username from top-level `profiles` for that category.
+When a category is missing from `category_profiles`, the top-level `profiles` list is also used as fallback.
+
 > **Tip:** The `$schema` property enables auto-complete and validation in VS Code and other editors. See `examples/config.example.json` for a full example with all options.
 
 Key alert settings:
@@ -70,6 +123,36 @@ Key observability settings:
 
 - `observability.daily_digest`: daily summary
 - `observability.weekly_digest`: weekly summary (trends + disk usage)
+
+### Posts MVP
+
+Posts are opt-in and currently use only AnonyIG. Enable them with a recurring lookback window:
+
+```json
+{
+  "categories": ["stories", "posts"],
+  "posts": {
+    "enabled": true,
+    "lookback_days": 3,
+    "since": null,
+    "until": null,
+    "max_pages": 1,
+    "max_items_per_profile": 30,
+    "download_unknown_date": false
+  }
+}
+```
+
+Backfill with `since`/`until` is intentionally blocked in the MVP. Posts are saved under `downloads/<username>/posts/<YYYY-MM-DD>/` with one metadata file named `<username>_posts_<post_id>.json`.
+
+Frequency is controlled by the scheduler, not by `config.json`. To use different frequencies for stories and posts, create two config files and register two scheduled tasks with different `-TaskName`, `-WrapperArgs`, and interval settings.
+
+Example:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -TaskName MonitorInstagramStories -Schedule Hourly -HourlyIntervalHours 1 -WrapperArgs @("-ConfigPath","config.stories.json") -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -TaskName MonitorInstagramPosts -Schedule TwiceDaily -AtTimes 09:00,21:00 -WrapperArgs @("-ConfigPath","config.posts.json") -Force
+```
 
 2. **Optional variables (`.env`):**
 
@@ -167,6 +250,8 @@ File: `runs/logs/stories_run_YYYYMMDD_HHMMSS.json`
 
 Includes totals (`extracted`, `downloaded`, `skipped_seen`, `failed_downloads`), `profile_status_counts`, and per-profile details with `provider_statuses`.
 
+When posts are enabled, the same report includes a `posts` block with `downloaded_posts`, `downloaded_media`, post-specific skip counters, failures, and provider statuses.
+
 ### Provider status values
 
 `ok` · `no_stories` · `not_found` · `timeout` · `blocked` · `provider_error` · `unknown`
@@ -236,7 +321,8 @@ powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job.ps1 
 
 | File/Directory | Purpose |
 |----------------|---------|
-| `main.py` | Stories runtime orchestration |
+| `main.py` | Runtime orchestration |
+| `posts_runtime.py` | Posts extraction/download/metadata flow |
 | `cli.py` | CLI entry point (`run`, `status`) |
 | `status.py` | Operational health snapshot |
 | `alerts.py` | Alert decision rules (severity, quiet hours, i18n) |

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import monitor_instagram.extractors.anonyig as anonyig
 
 
@@ -47,12 +49,21 @@ class _DummyResponse:
 
 
 class _DummyPage:
-    def __init__(self, *, markers=None, hrefs=None, payloads=None, stories_btn_count: int = 1):
+    def __init__(
+        self,
+        *,
+        markers=None,
+        hrefs=None,
+        payloads=None,
+        stories_btn_count: int = 1,
+        response_url: str = "https://anonyig.com/api/v1/instagram/stories",
+    ):
         self._response_handler = None
         self._markers = markers or {}
         self._hrefs = list(hrefs or [])
         self._payloads = list(payloads or [])
         self._stories_btn_count = stories_btn_count
+        self._response_url = response_url
         self.url = "https://anonyig.com/en1/"
 
     def on(self, event: str, handler):
@@ -62,7 +73,7 @@ class _DummyPage:
     def goto(self, *args, **kwargs):
         for payload in self._payloads:
             resp = _DummyResponse(
-                url="https://anonyig.com/api/v1/instagram/stories", status=200, payload=payload, resource_type="xhr"
+                url=self._response_url, status=200, payload=payload, resource_type="xhr"
             )
             self._response_handler(resp)
         return None
@@ -210,3 +221,78 @@ def test_anonyig_diagnostic_provider_error_from_payload_message(monkeypatch):
     )
     assert items == []
     assert "provider error" in (err or "")
+
+
+def test_anonyig_posts_diagnostic_returns_filtered_api_items(monkeypatch):
+    payload = {
+        "result": {
+            "edges": [
+                {
+                    "node": {
+                        "__typename": "GraphImage",
+                        "id": "recent",
+                        "shortcode": "RECENT",
+                        "taken_at_timestamp": int(datetime.now(timezone.utc).timestamp()),
+                        "display_url": "https://cdn.example.com/recent.jpg",
+                    }
+                },
+                {
+                    "node": {
+                        "__typename": "GraphImage",
+                        "id": "old",
+                        "shortcode": "OLD",
+                        "taken_at_timestamp": 946684800,
+                        "display_url": "https://cdn.example.com/old.jpg",
+                    }
+                },
+            ]
+        }
+    }
+    page = _DummyPage(
+        markers={"blocked": False, "notFound": False},
+        payloads=[payload],
+        response_url="https://anonyig.com/api/v1/instagram/postsV2",
+    )
+    monkeypatch.setattr(anonyig, "sync_playwright", lambda: _SyncPlaywrightCtx(page))
+
+    items, err = anonyig.extract_items_anonyig_posts_playwright_diagnostic(
+        username="u",
+        posts_config={"lookback_days": 1, "max_pages": 1, "max_items_per_profile": 10},
+        headless=True,
+        timeout_ms=1000,
+    )
+
+    assert err is None
+    assert [item["post_id"] for item in items] == ["recent"]
+
+
+def test_anonyig_posts_diagnostic_respects_max_items(monkeypatch):
+    now = int(datetime.now(timezone.utc).timestamp())
+    edges = [
+        {
+            "node": {
+                "__typename": "GraphImage",
+                "id": str(index),
+                "shortcode": str(index),
+                "taken_at_timestamp": now,
+                "display_url": f"https://cdn.example.com/{index}.jpg",
+            }
+        }
+        for index in range(3)
+    ]
+    page = _DummyPage(
+        markers={"blocked": False, "notFound": False},
+        payloads=[{"result": {"edges": edges}}],
+        response_url="https://anonyig.com/api/v1/instagram/postsV2",
+    )
+    monkeypatch.setattr(anonyig, "sync_playwright", lambda: _SyncPlaywrightCtx(page))
+
+    items, err = anonyig.extract_items_anonyig_posts_playwright_diagnostic(
+        username="u",
+        posts_config={"lookback_days": 1, "max_pages": 1, "max_items_per_profile": 2},
+        headless=True,
+        timeout_ms=1000,
+    )
+
+    assert err is None
+    assert len(items) == 2

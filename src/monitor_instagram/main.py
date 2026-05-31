@@ -15,7 +15,9 @@ from .download import download_file, guess_extension
 from .extractors.anonyig import extract_items_anonyig_playwright_diagnostic
 from .extractors.common import _build_candidate_fingerprints, _dedupe_items, _sanitize_username, build_dedupe_key
 from .extractors.instasaved import extract_items_instasaved_stories_api
-from .reporting import LOGGER, ProfileRunStats, build_story_item_trace
+from .posts import POSTS_CATEGORY
+from .posts_runtime import process_posts_profile
+from .reporting import LOGGER, PostsProfileRunStats, ProfileRunStats, build_story_item_trace
 from .reporting import configure_logging, utc_now_iso, write_run_report
 from .state_store import exclusive_lock, load_seen_keys, save_seen_keys
 from .story_policy import classify_story_item_acceptance
@@ -83,6 +85,28 @@ def _build_profile_status_counts(profile_stats: List[ProfileRunStats]) -> Dict[s
         status = item.profile_status if item.profile_status in PROFILE_STATUS_VALUES else "unknown"
         counts[status] = counts.get(status, 0) + 1
     return counts
+
+
+def _should_process_posts(cfg: dict) -> bool:
+    categories = cfg.get("categories", [])
+    posts_cfg = cfg.get("posts", {})
+    if POSTS_CATEGORY not in categories:
+        return False
+    if not bool(posts_cfg.get("enabled", False)):
+        LOGGER.warning("Categoria '%s' configurada, mas posts.enabled=false; posts ignorados.", POSTS_CATEGORY)
+        return False
+    return True
+
+
+def _profiles_for_category(cfg: dict, category: str) -> List[str]:
+    category_profiles = cfg.get("category_profiles", {})
+    if isinstance(category_profiles, dict):
+        profiles = category_profiles.get(category)
+        if isinstance(profiles, str) and profiles.strip().lower() == "all":
+            return list(cfg.get("profiles", []))
+        if isinstance(profiles, list) and profiles:
+            return [str(profile).strip() for profile in profiles if str(profile).strip()]
+    return list(cfg.get("profiles", []))
 
 
 def _build_provider_metric(*, elapsed_s: float, status: str, error: str | None) -> Dict[str, object]:
@@ -292,6 +316,7 @@ def _build_run_report(
     run_started: str,
     run_finished: str,
     profile_stats: List[ProfileRunStats],
+    posts_profile_stats: List[PostsProfileRunStats],
     providers: List[str],
     log_file: Path | str,
 ) -> dict:
@@ -302,7 +327,7 @@ def _build_run_report(
     total_failed = sum(item.failed_downloads for item in profile_stats)
     profile_status_counts = _build_profile_status_counts(profile_stats)
 
-    return {
+    report = {
         "run_id": run_id,
         "started_at": run_started,
         "finished_at": run_finished,
@@ -318,6 +343,28 @@ def _build_run_report(
         },
         "providers": providers,
         "log_file": str(log_file),
+    }
+    if posts_profile_stats:
+        report["posts"] = _build_posts_report_block(posts_profile_stats)
+    return report
+
+
+def _build_posts_report_block(profile_stats: List[PostsProfileRunStats]) -> dict:
+    return {
+        "profiles": [asdict(item) for item in profile_stats],
+        "totals": {
+            "profiles": len(profile_stats),
+            "extracted": sum(item.extracted for item in profile_stats),
+            "downloaded_posts": sum(item.downloaded_posts for item in profile_stats),
+            "downloaded_media": sum(item.downloaded_media for item in profile_stats),
+            "skipped_seen": sum(item.skipped_seen for item in profile_stats),
+            "skipped_older": sum(item.skipped_older for item in profile_stats),
+            "skipped_pinned_older": sum(item.skipped_pinned_older for item in profile_stats),
+            "skipped_newer": sum(item.skipped_newer for item in profile_stats),
+            "skipped_unknown_date": sum(item.skipped_unknown_date for item in profile_stats),
+            "failed_downloads": sum(item.failed_downloads for item in profile_stats),
+        },
+        "provider_statuses": [item.provider_statuses for item in profile_stats],
     }
 
 
@@ -336,17 +383,33 @@ def _log_story_profile_stats(stats: ProfileRunStats) -> None:
     )
 
 
-def main() -> int:
-    cfg = load_config("config.json")
+def _log_posts_profile_stats(stats: PostsProfileRunStats) -> None:
+    LOGGER.info(
+        "%s | %s: status=%s extraidos=%s posts=%s midias=%s skipped=%s falhas=%s provider_status=%s",
+        stats.username,
+        POSTS_CATEGORY,
+        stats.profile_status,
+        stats.extracted,
+        stats.downloaded_posts,
+        stats.downloaded_media,
+        stats.skipped_seen,
+        stats.failed_downloads,
+        stats.provider_statuses,
+    )
+
+
+def main(config_path: str = "config.json") -> int:
+    cfg = load_config(config_path)
     ensure_project_dirs(cfg)
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_file = configure_logging(Path(cfg["log_dir"]), run_id)
 
     configured_categories = cfg["categories"]
-    categories = [MISSION_CATEGORY]
-    if configured_categories != categories:
-        LOGGER.warning("Modo missao principal ativo: somente '%s' sera processado.", MISSION_CATEGORY)
+    process_stories = MISSION_CATEGORY in configured_categories
+    process_posts = _should_process_posts(cfg)
+    story_profiles = _profiles_for_category(cfg, MISSION_CATEGORY) if process_stories else []
+    post_profiles = _profiles_for_category(cfg, POSTS_CATEGORY) if process_posts else []
 
     timeout_ms = int(cfg["timeouts"].get("page_load_ms", 30000))
     download_timeout_s = max(5, int(cfg["timeouts"].get("download_ms", 30000) / 1000))
@@ -363,12 +426,13 @@ def main() -> int:
 
     run_started = utc_now_iso()
     profile_stats: List[ProfileRunStats] = []
+    posts_profile_stats: List[PostsProfileRunStats] = []
 
     LOGGER.info("Run iniciado. providers=%s log=%s", providers, log_file)
 
     try:
         with exclusive_lock(lock_path, lock_stale_minutes):
-            for username in cfg["profiles"]:
+            for username in story_profiles:
                 clean_username = _sanitize_username(username)
                 if not clean_username:
                     LOGGER.error("Username invalido no config: %r", username)
@@ -387,6 +451,24 @@ def main() -> int:
                 )
                 profile_stats.append(stats)
                 _log_story_profile_stats(stats)
+            for username in post_profiles:
+                clean_username = _sanitize_username(username)
+                if not clean_username:
+                    LOGGER.error("Username invalido no config: %r", username)
+                    continue
+
+                post_stats = process_posts_profile(
+                    username=username,
+                    cfg=cfg,
+                    state_dir=state_dir,
+                    output_dir=output_dir,
+                    timeout_ms=timeout_ms,
+                    download_timeout_s=download_timeout_s,
+                    download_retries=download_retries,
+                    download_file=download_file,
+                )
+                posts_profile_stats.append(post_stats)
+                _log_posts_profile_stats(post_stats)
     except RuntimeError as exc:
         LOGGER.error("Execucao abortada: %s", exc)
         return 2
@@ -397,6 +479,7 @@ def main() -> int:
         run_started=run_started,
         run_finished=run_finished,
         profile_stats=profile_stats,
+        posts_profile_stats=posts_profile_stats,
         providers=providers,
         log_file=log_file,
     )
@@ -405,9 +488,11 @@ def main() -> int:
     total_downloaded = report["totals"]["downloaded"]
     total_skipped = report["totals"]["skipped_seen"]
     total_failed = report["totals"]["failed_downloads"]
+    posts_totals = report.get("posts", {}).get("totals", {})
+    all_extracted = total_extracted + int(posts_totals.get("extracted", 0) or 0)
 
     report_path = write_run_report(Path(cfg["log_dir"]), report)
-    if total_extracted == 0 and cfg["profiles"]:
+    if all_extracted == 0 and cfg["profiles"]:
         LOGGER.warning("Nenhuma midia extraida nesta execucao. Verifique provedores/rede.")
 
     LOGGER.info(

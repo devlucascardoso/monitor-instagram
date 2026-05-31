@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from .main import main
 from .status import build_status_snapshot, render_status_text
@@ -67,6 +68,19 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="path to config file (default: config.json)",
     )
 
+    config_parser = subparsers.add_parser(
+        "config",
+        help="config file utilities",
+    )
+    config_subparsers = config_parser.add_subparsers(dest="config_command")
+    migrate_parser = config_subparsers.add_parser(
+        "migrate",
+        help="migrate legacy config to v2 shape",
+    )
+    migrate_parser.add_argument("--input", default="config.json", help="source config path")
+    migrate_parser.add_argument("--output", default="config.v2.json", help="target config path")
+    migrate_parser.add_argument("--force", action="store_true", help="overwrite target file")
+
     return parser
 
 
@@ -89,7 +103,7 @@ def cli(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "run":
-        return main()
+        return main(args.config)
 
     if args.command == "status":
         snapshot = build_status_snapshot(config_path=args.config)
@@ -121,7 +135,6 @@ def cli(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "digest":
-        from pathlib import Path
         from .config_runtime import load_config
         cfg = load_config(args.config)
         state_dir = Path(cfg.get("state_dir", "./state"))
@@ -139,8 +152,28 @@ def cli(argv: list[str] | None = None) -> int:
             return 1
         return 0
 
+    if args.command == "config":
+        if args.config_command == "migrate":
+            return _migrate_config_command(args.input, args.output, args.force)
+        print("No config command specified. Use 'monitor-instagram config --help'.", file=sys.stderr)
+        return 2
+
     parser.print_help()
     return 2
+
+
+def _migrate_config_command(input_path: str, output_path: str, force: bool) -> int:
+    from .config_v2 import is_config_v2, migrate_config_v1_to_v2
+    source = Path(input_path)
+    target = Path(output_path)
+    if target.exists() and not force:
+        print(f"Target already exists: {target}. Use --force to overwrite.", file=sys.stderr)
+        return 1
+    raw = json.loads(source.read_text(encoding="utf-8"))
+    migrated = raw if is_config_v2(raw) else migrate_config_v1_to_v2(raw)
+    target.write_text(json.dumps(migrated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Config v2 written to {target}")
+    return 0
 
 
 if __name__ == "__main__":

@@ -46,7 +46,50 @@ Example profiles:
 }
 ```
 
+Optional recent posts MVP:
+
+```json
+{
+  "profiles": ["fallback_profile"],
+  "categories": ["stories", "posts"],
+  "category_profiles": {
+    "stories": ["cristiano", "leomessi"],
+    "posts": "all"
+  },
+  "posts": {
+    "enabled": true,
+    "lookback_days": 3,
+    "max_pages": 1,
+    "max_items_per_profile": 30
+  }
+}
+```
+
+Recommended future-friendly config shape:
+
+```json
+{
+  "version": 2,
+  "profiles": [
+    {"username": "cristiano", "stories": true, "posts": true},
+    {"username": "leomessi", "stories": true, "posts": false}
+  ],
+  "posts": {
+    "lookback_days": 3,
+    "max_items_per_profile": 30
+  }
+}
+```
+
+Migrate an existing config with:
+
+```bash
+monitor-instagram config migrate --input config.json --output config.v2.json
+```
+
 Optional: Set up alerts (Telegram, email) in `.env` file:
+
+Frequency is controlled by the scheduler. For different story/post frequencies, use separate config files and pass them with `-WrapperArgs @("-ConfigPath","config.posts.json")` when registering each Windows task.
 
 ```bash
 cp examples/.env.example .env
@@ -73,6 +116,7 @@ python -m monitor_instagram.cli run --config config.json
 
 ## Features ✨
 
+- **Posts MVP**: Optionally downloads recent profile posts via AnonyIG.
 - 📥 **Automatic Downloads**: Grabs new stories instantly.
 - 🔄 **Deduplication**: No duplicates, ever.
 - 📊 **Reports & Logs**: Detailed run summaries.

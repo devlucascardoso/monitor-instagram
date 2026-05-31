@@ -1,7 +1,8 @@
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
-from urllib.parse import urljoin
 
 from ..config_runtime import MISSION_CATEGORY
+from ..posts import POSTS_CATEGORY, PostMediaItem
 from .common import (
     _dedupe_items,
     _extract_media_fingerprint_from_url,
@@ -14,7 +15,6 @@ try:
     from playwright.sync_api import sync_playwright
 except Exception:
     sync_playwright = None
-
 
 def _extract_error_message_from_anonyig_payload(payload: object) -> Optional[str]:
     if not isinstance(payload, dict):
@@ -82,6 +82,389 @@ def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> L
         )
 
     return _dedupe_items(out)
+
+def _extract_caption_from_anonyig_post_node(node: dict) -> str:
+    direct = node.get("caption") or node.get("edge_media_to_caption")
+    if isinstance(direct, str):
+        return direct.strip()
+    edges = direct.get("edges") if isinstance(direct, dict) else None
+    if not isinstance(edges, list) or not edges:
+        return ""
+    first_node = edges[0].get("node") if isinstance(edges[0], dict) else None
+    text = first_node.get("text") if isinstance(first_node, dict) else None
+    return text.strip() if isinstance(text, str) else ""
+
+
+def _extract_taken_at_from_anonyig_post_node(node: dict) -> str:
+    raw = node.get("taken_at_timestamp") or node.get("taken_at")
+    if isinstance(raw, bool) or raw in (None, ""):
+        return ""
+    if isinstance(raw, (int, float)):
+        return datetime.fromtimestamp(raw, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _is_anonyig_post_pinned(node: dict) -> bool:
+    for key in ("is_pinned", "is_profile_grid_pinned"):
+        if isinstance(node.get(key), bool) and node[key]:
+            return True
+    for key in ("timeline_pinned_user_ids", "pinned_for_users"):
+        value = node.get(key)
+        if isinstance(value, list) and value:
+            return True
+    return False
+
+
+def _extract_anonyig_post_owner(node: dict) -> str:
+    owner = node.get("owner")
+    if not isinstance(owner, dict):
+        return ""
+    username = owner.get("username")
+    return username.strip() if isinstance(username, str) else ""
+
+
+def _extract_anonyig_post_coauthors(node: dict) -> List[str]:
+    producers = node.get("coauthor_producers")
+    if not isinstance(producers, list):
+        return []
+    usernames: List[str] = []
+    for producer in producers:
+        username = _extract_anonyig_username_from_object(producer)
+        if username and username not in usernames:
+            usernames.append(username)
+    return usernames
+
+
+def _extract_anonyig_username_from_object(value: object) -> str:
+    if not isinstance(value, dict):
+        return ""
+    username = value.get("username")
+    return username.strip() if isinstance(username, str) else ""
+
+
+def _build_anonyig_post_authors(owner: str, coauthors: List[str], fallback_username: str) -> List[str]:
+    out: List[str] = []
+    for username in [owner, *coauthors, fallback_username]:
+        if username and username not in out:
+            out.append(username)
+    return out
+
+
+def _pick_anonyig_resource_url(resource: object) -> Optional[str]:
+    if not isinstance(resource, dict):
+        return None
+    for key in ("url_downloadable", "url_wrapped", "src", "url"):
+        candidate = resource.get(key)
+        if isinstance(candidate, str) and _is_likely_media_url(candidate):
+            return candidate
+    return None
+
+
+def _select_anonyig_post_media(node: dict) -> Tuple[Optional[str], str]:
+    is_video = bool(node.get("is_video")) or node.get("__typename") == "GraphVideo"
+    for key in ("video_url_downloadable", "video_url", "url_downloadable", "url_wrapped"):
+        candidate = node.get(key)
+        if isinstance(candidate, str) and _is_likely_media_url(candidate):
+            return candidate, "video" if is_video else _infer_media_type_from_url(candidate)
+    resources = node.get("display_resources")
+    if isinstance(resources, list):
+        for resource in reversed(resources):
+            candidate = _pick_anonyig_resource_url(resource)
+            if candidate:
+                return candidate, "video" if is_video else _infer_media_type_from_url(candidate)
+    fallback = node.get("display_url")
+    if isinstance(fallback, str) and _is_likely_media_url(fallback):
+        return fallback, "video" if is_video else _infer_media_type_from_url(fallback)
+    return None, "video" if is_video else ""
+
+
+def _extract_anonyig_sidecar_children(node: dict) -> List[dict]:
+    children = node.get("edge_sidecar_to_children")
+    edges = children.get("edges") if isinstance(children, dict) else None
+    if not isinstance(edges, list):
+        return []
+    out: List[dict] = []
+    for edge in edges:
+        child = edge.get("node") if isinstance(edge, dict) else None
+        if isinstance(child, dict):
+            out.append(child)
+    return out
+
+
+def _iter_anonyig_post_media_nodes(node: dict) -> List[Tuple[dict, int]]:
+    if node.get("__typename") != "GraphSidecar":
+        return [(node, 1)]
+    children = _extract_anonyig_sidecar_children(node)
+    return [(child, index) for index, child in enumerate(children, start=1)]
+
+
+def _build_anonyig_post_media_item(
+    *, node: dict, username: str, media_url: str, media_type: str, media_index: int
+) -> PostMediaItem:
+    post_id = str(node.get("id") or node.get("pk") or "").strip()
+    shortcode = str(node.get("shortcode") or node.get("code") or "").strip()
+    media_fingerprint = f"post:{post_id}:{media_index}" if post_id else _extract_media_fingerprint_from_url(media_url)
+    owner = _extract_anonyig_post_owner(node)
+    coauthors = _extract_anonyig_post_coauthors(node)
+    return {
+        "provider": "anonyig",
+        "category": POSTS_CATEGORY,
+        "username": username,
+        "post_id": post_id,
+        "media_index": media_index,
+        "taken_at": _extract_taken_at_from_anonyig_post_node(node),
+        "instagram_url": f"https://www.instagram.com/p/{shortcode}/" if shortcode else "",
+        "download_url": media_url,
+        "media_type": media_type,
+        "media_fingerprint": media_fingerprint,
+        "caption": _extract_caption_from_anonyig_post_node(node),
+        "shortcode": shortcode,
+        "owner": owner,
+        "coauthors": coauthors,
+        "authors": _build_anonyig_post_authors(owner, coauthors, username),
+        "is_pinned": _is_anonyig_post_pinned(node),
+    }
+
+
+def _extract_items_from_anonyig_post_node(node: dict, username: str, *, download_unknown_date: bool = False) -> List[dict]:
+    clean_username = _sanitize_username(username)
+    taken_at = _extract_taken_at_from_anonyig_post_node(node)
+    if not taken_at and not download_unknown_date:
+        return []
+
+    out: List[dict] = []
+    for media_node, media_index in _iter_anonyig_post_media_nodes(node):
+        media_url, media_type = _select_anonyig_post_media(media_node)
+        if not media_url:
+            continue
+        out.append(
+            _build_anonyig_post_media_item(
+                node=node,
+                username=clean_username,
+                media_url=media_url,
+                media_type=media_type,
+                media_index=media_index,
+            )
+        )
+    return _dedupe_items(out)
+
+
+def _extract_items_from_anonyig_posts_payload(payload: dict, username: str, *, download_unknown_date: bool = False) -> List[dict]:
+    result = payload.get("result") if isinstance(payload, dict) else None
+    edges = result.get("edges") if isinstance(result, dict) else None
+    if not isinstance(edges, list):
+        return []
+    out: List[dict] = []
+    for edge in edges:
+        node = edge.get("node") if isinstance(edge, dict) else None
+        if isinstance(node, dict):
+            out.extend(
+                _extract_items_from_anonyig_post_node(
+                    node,
+                    username,
+                    download_unknown_date=download_unknown_date,
+                )
+            )
+    return _dedupe_items(out)
+def _parse_anonyig_post_taken_at(value: object) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    normalized = value.strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+def _build_anonyig_posts_since(posts_config: dict[str, object]) -> datetime:
+    lookback_days = posts_config.get("lookback_days", 1)
+    if isinstance(lookback_days, bool) or not isinstance(lookback_days, int):
+        raise ValueError(f"posts.lookback_days invalido: {lookback_days!r}. Esperado inteiro")
+    return datetime.now(timezone.utc) - timedelta(days=max(1, lookback_days))
+def _filter_anonyig_post_items_by_since(items: List[dict], since: datetime, keep_unknown: bool) -> List[dict]:
+    out: List[dict] = []
+    for item in items:
+        taken_at = _parse_anonyig_post_taken_at(item.get("taken_at"))
+        if taken_at is None:
+            if keep_unknown:
+                out.append(item)
+            continue
+        if taken_at >= since:
+            out.append(item)
+    return out
+def _is_anonyig_posts_response_url(url: str) -> bool:
+    lowered = url.lower()
+    return "postsv2" in lowered or "/posts" in lowered or "instagram/posts" in lowered
+def _click_anonyig_posts_tab(page: object) -> bool:
+    posts_btn = page.locator("button.tabs-component__button:has-text('posts')")
+    if posts_btn.count() > 0:
+        try:
+            posts_btn.first.click(timeout=3000, force=True)
+            return True
+        except Exception:
+            return False
+    return bool(
+        page.evaluate(
+            """() => {
+                const btns = Array.from(document.querySelectorAll('button.tabs-component__button'));
+                const posts = btns.find(b => (b.textContent || '').trim().toLowerCase() === 'posts');
+                if (!posts) return false;
+                posts.click();
+                return true;
+            }"""
+        )
+    )
+
+
+def _click_anonyig_posts_next_page(page: object) -> bool:
+    return bool(
+        page.evaluate(
+            """() => {
+                const tokens = ['load more', 'show more', 'more', 'next'];
+                const buttons = Array.from(document.querySelectorAll('button,a'));
+                const target = buttons.find(b => tokens.includes((b.textContent || '').trim().toLowerCase()));
+                if (!target) return false;
+                target.click();
+                return true;
+            }"""
+        )
+    )
+def extract_items_anonyig_posts_playwright_diagnostic(
+    *, username: str, posts_config: dict[str, object], headless: bool, timeout_ms: int
+) -> Tuple[List[dict], Optional[str]]:
+    if sync_playwright is None:
+        return [], "playwright nao esta instalado"
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    payloads: List[dict] = []
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=headless)
+            page = browser.new_page()
+            def on_response(response):
+                if not _is_anonyig_posts_response_url(response.url):
+                    return
+                if response.request.resource_type not in {"xhr", "fetch"}:
+                    return
+                if response.status != 200:
+                    return
+                try:
+                    body = response.json()
+                except Exception:
+                    return
+                if isinstance(body, dict):
+                    payloads.append(body)
+            page.on("response", on_response)
+            try:
+                return _run_anonyig_posts_page_flow(page, clean_username, posts_config, payloads, timeout_ms)
+            finally:
+                browser.close()
+    except KeyboardInterrupt:
+        return [], "anonyig interrupted"
+    except TimeoutError:
+        return [], "anonyig timeout"
+    except Exception:
+        return [], "anonyig provider error"
+
+
+def _run_anonyig_posts_page_flow(
+    page: object, username: str, posts_config: dict[str, object], payloads: List[dict], timeout_ms: int
+) -> Tuple[List[dict], Optional[str]]:
+    page.goto("https://anonyig.com/en1/", timeout=timeout_ms)
+    page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+    page.wait_for_timeout(1200)
+    page.locator("input").first.fill(username)
+    page.locator("input").first.press("Enter")
+    page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+    page.wait_for_timeout(3500)
+    markers = _read_anonyig_page_markers(page)
+    if bool(markers.get("blocked")):
+        return [], "anonyig blocked/captcha"
+    if bool(markers.get("notFound")):
+        return [], "anonyig not_found"
+    _click_anonyig_posts_tab(page)
+    _collect_anonyig_posts_pages(page, posts_config, payloads, username)
+    return _extract_anonyig_posts_from_payloads(payloads, username, posts_config)
+
+
+def _read_anonyig_page_markers(page: object) -> dict:
+    markers = page.evaluate(
+        """() => {
+            const text = (document.body && document.body.innerText ? document.body.innerText : "").toLowerCase();
+            return {
+                notFound: ["user not found", "profile not found", "doesn't exist", "does not exist", "not found"].some(p => text.includes(p)),
+                blocked: ["captcha", "verify you are human", "access denied", "too many requests", "temporarily blocked"].some(p => text.includes(p))
+            };
+        }"""
+    )
+    return markers if isinstance(markers, dict) else {}
+
+
+def _collect_anonyig_posts_pages(
+    page: object, posts_config: dict[str, object], payloads: List[dict], username: str
+) -> None:
+    max_pages = int(posts_config.get("max_pages", 1))
+    page.wait_for_timeout(4500)
+    for _page_index in range(1, max_pages):
+        if _should_stop_anonyig_posts_pagination(payloads, username, posts_config):
+            return
+        if not _click_anonyig_posts_next_page(page):
+            return
+        page.wait_for_timeout(2500)
+
+
+def _extract_anonyig_posts_from_payloads(
+    payloads: List[dict], username: str, posts_config: dict[str, object]
+) -> Tuple[List[dict], Optional[str]]:
+    since = _build_anonyig_posts_since(posts_config)
+    keep_unknown = bool(posts_config.get("download_unknown_date", False))
+    max_items = int(posts_config.get("max_items_per_profile", 30))
+    items: List[dict] = []
+    for payload in payloads:
+        items.extend(_extract_items_from_anonyig_posts_payload(payload, username, download_unknown_date=keep_unknown))
+    filtered = _filter_anonyig_post_items_by_since(_dedupe_items(items), since, keep_unknown)
+    if filtered:
+        return filtered[:max_items], None
+    for payload in payloads:
+        msg = _extract_error_message_from_anonyig_payload(payload)
+        if msg:
+            return [], f"anonyig provider error: {msg}"
+    return [], None
+
+
+def _should_stop_anonyig_posts_pagination(payloads: List[dict], username: str, posts_config: dict[str, object]) -> bool:
+    items = _ordered_posts_for_stop_check(payloads, username, posts_config)
+    non_pinned = [item for item in items if not bool(item.get("is_pinned", False))]
+    if non_pinned and all(_is_anonyig_post_item_older(item, posts_config) for item in non_pinned):
+        return True
+    return _old_non_pinned_posts_streak(non_pinned, posts_config) >= int(
+        posts_config.get("old_non_pinned_streak_limit", 12)
+    )
+
+
+def _ordered_posts_for_stop_check(payloads: List[dict], username: str, posts_config: dict[str, object]) -> List[dict]:
+    keep_unknown = bool(posts_config.get("download_unknown_date", False))
+    items: List[dict] = []
+    for payload in payloads:
+        items.extend(_extract_items_from_anonyig_posts_payload(payload, username, download_unknown_date=keep_unknown))
+    return _dedupe_items(items)
+
+
+def _is_anonyig_post_item_older(item: dict, posts_config: dict[str, object]) -> bool:
+    taken_at = _parse_anonyig_post_taken_at(item.get("taken_at"))
+    return taken_at is not None and taken_at < _build_anonyig_posts_since(posts_config)
+
+
+def _old_non_pinned_posts_streak(items: List[dict], posts_config: dict[str, object]) -> int:
+    streak = 0
+    for item in items:
+        if not _is_anonyig_post_item_older(item, posts_config):
+            return streak
+        streak += 1
+    return streak
 
 
 def extract_items_anonyig_playwright_diagnostic(

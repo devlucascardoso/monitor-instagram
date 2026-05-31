@@ -8,6 +8,7 @@ from the project root. Keep this file to preserve that behavior.
 from __future__ import annotations
 
 import sys
+from argparse import ArgumentParser
 from pathlib import Path
 
 
@@ -25,8 +26,11 @@ from monitor_instagram.instagram_downloader import *  # noqa: F403
 from monitor_instagram.instagram_downloader import main as _main  # noqa: E402
 
 
-def main() -> int:
-    return int(_main())
+def main(argv: list[str] | None = None) -> int:
+    parser = ArgumentParser(description="Run monitor-instagram download flow.")
+    parser.add_argument("--config", default="config.json", help="Path to config JSON file.")
+    args = parser.parse_args(argv)
+    return int(_main(args.config))
 
 
 if __name__ == "__main__":

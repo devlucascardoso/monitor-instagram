@@ -1,11 +1,31 @@
 import json
 import os
+from datetime import date
 from pathlib import Path
 from typing import Iterable, List, Set
+
+from .config_v2 import is_config_v2, normalize_config_v2_to_runtime
 
 ALLOWED_CATEGORIES = {"posts", "stories", "highlights", "reels"}
 MISSION_CATEGORY = "stories"
 ALLOWED_STORY_PROVIDERS = ("instasaved", "anonyig")
+DEFAULT_POSTS_CONFIG: dict[str, object] = {
+    "enabled": False,
+    "lookback_days": 3,
+    "since": None,
+    "until": None,
+    "max_pages": 2,
+    "max_items_per_profile": 30,
+    "download_unknown_date": False,
+    "old_non_pinned_streak_limit": 12,
+}
+DEFAULT_CATEGORY_PROFILES: dict[str, list[str]] = {}
+POSTS_INT_LIMITS = {
+    "lookback_days": (1, 30),
+    "max_pages": (1, 5),
+    "max_items_per_profile": (1, 100),
+    "old_non_pinned_streak_limit": (1, 100),
+}
 
 
 def normalize_categories(categories: Iterable[str]) -> List[str]:
@@ -45,13 +65,94 @@ def normalize_provider_preference(value: object) -> List[str]:
     return out
 
 
+def normalize_profile_list(value: object, *, key: str) -> List[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{key} deve ser uma lista de usernames")
+    out: List[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{key} invalido: {value!r}. Esperado lista de strings nao vazias")
+        username = item.strip()
+        if username not in out:
+            out.append(username)
+    return out
+
+
+def normalize_category_profiles(value: object) -> dict[str, List[str] | str]:
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"category_profiles invalido: {value!r}. Esperado objeto por categoria")
+    out: dict[str, List[str] | str] = {}
+    for category, profiles in value.items():
+        clean_category = str(category).strip().lower()
+        if clean_category not in ALLOWED_CATEGORIES:
+            raise ValueError(f"category_profiles categoria invalida: {category!r}. Permitidas: {sorted(ALLOWED_CATEGORIES)}")
+        if isinstance(profiles, str) and profiles.strip().lower() == "all":
+            out[clean_category] = "all"
+            continue
+        out[clean_category] = normalize_profile_list(profiles, key=f"category_profiles.{clean_category}")
+    return out
+
+
+def _read_bool_setting(settings: dict[str, object], key: str) -> bool:
+    raw = settings.get(key)
+    if isinstance(raw, bool):
+        return raw
+    raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado booleano true/false")
+
+
+def _read_int_setting(settings: dict[str, object], key: str, minimum: int, maximum: int) -> int:
+    raw = settings.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
+    if raw < minimum or raw > maximum:
+        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
+    return raw
+
+
+def _read_optional_date_setting(settings: dict[str, object], key: str) -> str | None:
+    raw = settings.get(key)
+    if raw in (None, ""):
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null")
+    try:
+        date.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null") from exc
+    return raw
+
+
+def normalize_posts_config(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ValueError(f"posts invalido: {value!r}. Esperado objeto com configuracao de posts")
+
+    settings = dict(DEFAULT_POSTS_CONFIG)
+    settings.update(value)
+    out: dict[str, object] = {
+        "enabled": _read_bool_setting(settings, "enabled"),
+        "download_unknown_date": _read_bool_setting(settings, "download_unknown_date"),
+    }
+    for key, (minimum, maximum) in POSTS_INT_LIMITS.items():
+        out[key] = _read_int_setting(settings, key, minimum, maximum)
+
+    out["since"] = _read_optional_date_setting(settings, "since")
+    out["until"] = _read_optional_date_setting(settings, "until")
+    if bool(out["enabled"]) and (out["since"] or out["until"]):
+        raise ValueError("posts.since/until invalidos no MVP. Esperado null; backfill ainda nao suportado")
+    return out
+
+
 DEFAULT_CONFIG: dict = {
     "profiles": [],
+    "category_profiles": DEFAULT_CATEGORY_PROFILES,
     "output_dir": "./downloads",
     "state_dir": "./state",
     "log_dir": "./runs/logs",
     "categories": [MISSION_CATEGORY],
-    "provider_preference": ["instasaved", "anonyig"],
+    "provider_preference": ["anonyig", "instasaved"],
+    "posts": DEFAULT_POSTS_CONFIG,
     "headless": True,
     "timeouts": {
         "page_load_ms": 30000,
@@ -126,13 +227,17 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
     with config_path.open("r", encoding="utf-8") as file:
         cfg = json.load(file)
 
+    if is_config_v2(cfg):
+        cfg = normalize_config_v2_to_runtime(cfg)
+
     cfg = _deep_merge_defaults(cfg, DEFAULT_CONFIG)
 
     cfg["categories"] = normalize_categories(cfg["categories"])
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
+    cfg["posts"] = normalize_posts_config(cfg.get("posts"))
 
-    if not isinstance(cfg["profiles"], list) or not all(isinstance(item, str) and item.strip() for item in cfg["profiles"]):
-        raise ValueError("profiles deve ser uma lista de strings (usernames)")
+    cfg["profiles"] = normalize_profile_list(cfg["profiles"], key="profiles")
+    cfg["category_profiles"] = normalize_category_profiles(cfg.get("category_profiles"))
 
     if not isinstance(cfg.get("timeouts"), dict):
         raise ValueError("timeouts deve ser um objeto (dict) no config.json")

@@ -1,5 +1,6 @@
 param(
     [string]$ProjectRoot = $PSScriptRoot,
+    [string]$ConfigPath = "config.json",
     [string]$PythonExe = "python",
     [string]$EnvFile = ".env",
     [int]$MaxAttempts = 3,
@@ -16,11 +17,15 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "common.ps1")
 
 $resolvedProjectRoot = (Resolve-Path -Path $ProjectRoot).Path
+$configPath = if ([System.IO.Path]::IsPathRooted($ConfigPath)) {
+    $ConfigPath
+} else {
+    Join-Path $resolvedProjectRoot $ConfigPath
+}
 $jobLogDir = Join-Path $resolvedProjectRoot "runs\job_logs"
 $runLogDir = Join-Path $resolvedProjectRoot "runs\logs"
 $jobLogPath = Join-Path $jobLogDir ("stories_job_{0}.log" -f (Get-Date -Format "yyyyMMdd"))
 
-$configPath = Join-Path $resolvedProjectRoot "config.json"
 $configObj = $null
 if (Test-Path -Path $configPath) {
     try {
@@ -991,24 +996,26 @@ if ($heartbeatEnabled -and $heartbeatSendStart) {
 
 $finalExitCode = 1
 $attemptSucceeded = $false
+$skipDueToLock = $false
 
 for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     Write-JobLog "Tentativa $attempt/$MaxAttempts iniciada."
     try {
+        $lockAbortDetected = $false
         $stdoutFile = Join-Path $stateDir ("stories_job_stdout_{0}_{1}.log" -f $PID, $attempt)
         $stderrFile = Join-Path $stateDir ("stories_job_stderr_{0}_{1}.log" -f $PID, $attempt)
         if (Test-Path $stdoutFile) { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue }
         if (Test-Path $stderrFile) { Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue }
 
         if ($DryRun) {
-            Write-JobLog "[DRY-RUN] Would execute: $PythonExe instagram_downloader.py (working dir: $resolvedProjectRoot)"
+            Write-JobLog "[DRY-RUN] Would execute: $PythonExe instagram_downloader.py --config `"$configPath`" (working dir: $resolvedProjectRoot)"
             $finalExitCode = 0
             $attemptSucceeded = $true
             break
         }
 
         $processFilePath = $PythonExe
-        $processArgs = @("instagram_downloader.py")
+        $processArgs = @("instagram_downloader.py", "--config", $configPath)
 
         $isWindowsPlatform = $false
         if (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) {
@@ -1029,7 +1036,8 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
                 $cmdExe = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
                 $processFilePath = $cmdExe
                 $quoted = ('"{0}"' -f ([string]$PythonExe).Replace('"', '""'))
-                $processArgs = @("/d", "/s", "/c", "$quoted instagram_downloader.py")
+                $escapedConfig = ([string]$configPath).Replace('"', '""')
+                $processArgs = "/d /s /c `"$quoted instagram_downloader.py --config `"$escapedConfig`"`""
             }
         }
 
@@ -1054,6 +1062,9 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
 
         if (Test-Path $stdoutFile) {
             Get-Content -Path $stdoutFile -Encoding UTF8 | ForEach-Object {
+                if ($_ -match "Execucao abortada: Ja existe uma execucao em andamento" -or $_ -match "execution aborted" -or $_ -match "already.*execu") {
+                    $lockAbortDetected = $true
+                }
                 Write-JobLog ("PYTHON> {0}" -f $_)
             }
             Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue
@@ -1061,6 +1072,9 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
 
         if (Test-Path $stderrFile) {
             Get-Content -Path $stderrFile -Encoding UTF8 | ForEach-Object {
+                if ($_ -match "Execucao abortada: Ja existe uma execucao em andamento" -or $_ -match "execution aborted" -or $_ -match "already.*execu") {
+                    $lockAbortDetected = $true
+                }
                 Write-JobLog ("PYTHON> {0}" -f $_)
             }
             Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue
@@ -1079,6 +1093,13 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         break
     }
 
+    if ($finalExitCode -eq 2 -and $lockAbortDetected) {
+        $skipDueToLock = $true
+        $attemptSucceeded = $true
+        Write-JobLog "Execucao ignorada: lock ativo detectado. Outro processo esta em execucao." "WARN"
+        break
+    }
+
     Write-JobLog "Tentativa $attempt falhou com exit code $finalExitCode." "WARN"
     if ($attempt -lt $MaxAttempts) {
         $backoffIndex = [Math]::Min($attempt - 1, [Math]::Max($BackoffSeconds.Count - 1, 0))
@@ -1086,6 +1107,11 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         Write-JobLog "Aguardando $waitSeconds segundos para retry."
         Start-Sleep -Seconds $waitSeconds
     }
+}
+
+if ($skipDueToLock) {
+    Send-Heartbeat -Event "success" -ExitCode 0 -Details "skipped-lock"
+    exit 0
 }
 
 if (-not $attemptSucceeded) {

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import monitor_instagram.extractors.anonyig as anonyig
@@ -51,3 +52,123 @@ def test_extract_items_anonyig_playwright_wraps_diagnostic(monkeypatch):
     items = anonyig.extract_items_anonyig_playwright(username="u", category="stories", headless=True, timeout_ms=1000)
     assert items == []
     assert called["value"] is True
+
+
+def test_extract_items_from_posts_payload_handles_media_types():
+    payload_path = Path(__file__).parent / "fixtures" / "providers" / "anonyig_posts_payload.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    items = anonyig._extract_items_from_anonyig_posts_payload(payload, "SomeUser")
+
+    assert len(items) == 4
+    assert {item["category"] for item in items} == {"posts"}
+    assert {item["post_id"] for item in items} == {"111", "222", "333"}
+    assert [item["media_index"] for item in items if item["post_id"] == "333"] == [1, 2]
+
+
+def test_extract_items_from_posts_payload_preserves_metadata():
+    payload_path = Path(__file__).parent / "fixtures" / "providers" / "anonyig_posts_payload.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    items = anonyig._extract_items_from_anonyig_posts_payload(payload, "@SomeUser")
+    first = items[0]
+
+    assert first["username"] == "SomeUser"
+    assert first["caption"] == "simple image caption"
+    assert first["shortcode"] == "IMG111"
+    assert first["instagram_url"] == "https://www.instagram.com/p/IMG111/"
+    assert first["taken_at"].endswith("Z")
+
+
+def test_extract_items_from_posts_payload_preserves_collaboration_authors():
+    node = {
+        "__typename": "GraphVideo",
+        "id": "3907306192409045003",
+        "shortcode": "DY5ike7OagL",
+        "taken_at_timestamp": 1770000000,
+        "is_video": True,
+        "video_url": "https://cdn.example.com/collab.mp4",
+        "owner": {"username": "alemdacienciapodcast"},
+        "coauthor_producers": [{"username": "spacetoday"}, {"username": "bruno_perini"}],
+    }
+
+    items = anonyig._extract_items_from_anonyig_post_node(node, "bruno_perini")
+
+    assert items[0]["owner"] == "alemdacienciapodcast"
+    assert items[0]["coauthors"] == ["spacetoday", "bruno_perini"]
+    assert items[0]["authors"] == ["alemdacienciapodcast", "spacetoday", "bruno_perini"]
+
+
+def test_extract_items_from_posts_payload_marks_pinned_sidecar():
+    payload_path = Path(__file__).parent / "fixtures" / "providers" / "anonyig_posts_payload.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    items = anonyig._extract_items_from_anonyig_posts_payload(payload, "user")
+    sidecar_items = [item for item in items if item["post_id"] == "333"]
+
+    assert len(sidecar_items) == 2
+    assert all(item["is_pinned"] is True for item in sidecar_items)
+    assert {item["media_type"] for item in sidecar_items} == {"image", "video"}
+
+
+def test_extract_items_from_post_node_skips_unknown_date_by_default():
+    node = {
+        "__typename": "GraphImage",
+        "id": "unknown-date",
+        "display_url": "https://cdn.example.com/no-date.jpg",
+    }
+
+    assert anonyig._extract_items_from_anonyig_post_node(node, "user") == []
+
+
+def test_extract_items_from_post_node_can_keep_unknown_date():
+    node = {
+        "__typename": "GraphImage",
+        "id": "unknown-date",
+        "display_url": "https://cdn.example.com/no-date.jpg",
+    }
+
+    items = anonyig._extract_items_from_anonyig_post_node(node, "user", download_unknown_date=True)
+    assert len(items) == 1
+    assert items[0]["taken_at"] == ""
+
+
+def _post_payload(*nodes: dict) -> dict:
+    return {"result": {"edges": [{"node": node} for node in nodes]}}
+
+
+def _dated_post(post_id: str, taken_at: datetime, *, pinned: bool = False) -> dict:
+    return {
+        "__typename": "GraphImage",
+        "id": post_id,
+        "shortcode": post_id,
+        "taken_at_timestamp": int(taken_at.timestamp()),
+        "is_profile_grid_pinned": pinned,
+        "display_url": f"https://cdn.example.com/{post_id}.jpg",
+    }
+
+
+def test_posts_pagination_stop_ignores_pinned_old_post_before_recent_post():
+    now = datetime.now(timezone.utc)
+    payload = _post_payload(
+        _dated_post("pinned-old", now - timedelta(days=20), pinned=True),
+        _dated_post("recent", now),
+    )
+
+    should_stop = anonyig._should_stop_anonyig_posts_pagination(
+        [payload],
+        "user",
+        {"lookback_days": 3, "old_non_pinned_streak_limit": 2},
+    )
+
+    assert should_stop is False
+
+
+def test_posts_pagination_stop_when_non_pinned_items_are_old():
+    now = datetime.now(timezone.utc)
+    payload = _post_payload(_dated_post("old-a", now - timedelta(days=20)))
+
+    should_stop = anonyig._should_stop_anonyig_posts_pagination(
+        [payload],
+        "user",
+        {"lookback_days": 3, "old_non_pinned_streak_limit": 2},
+    )
+
+    assert should_stop is True

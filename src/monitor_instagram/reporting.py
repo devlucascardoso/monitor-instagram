@@ -26,6 +26,26 @@ class ProfileRunStats:
     finished_at: str = ""
 
 
+@dataclass
+class PostsProfileRunStats:
+    username: str
+    extracted: int = 0
+    downloaded_posts: int = 0
+    downloaded_media: int = 0
+    skipped_seen: int = 0
+    skipped_older: int = 0
+    skipped_pinned_older: int = 0
+    skipped_newer: int = 0
+    skipped_unknown_date: int = 0
+    failed_downloads: int = 0
+    profile_status: str = "unknown"
+    providers: Dict[str, int] = field(default_factory=dict)
+    provider_statuses: Dict[str, str] = field(default_factory=dict)
+    extractor_errors: List[str] = field(default_factory=list)
+    started_at: str = ""
+    finished_at: str = ""
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

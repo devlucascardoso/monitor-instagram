@@ -1,6 +1,7 @@
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),
+    [string[]]$WrapperArgs = @(),
     [string]$LauncherPath = "",
     [ValidateSet("TwiceDaily", "Hourly")]
     [string]$Schedule = "TwiceDaily",
@@ -23,6 +24,10 @@ if (-not (Test-Path -Path $WrapperPath)) {
 }
 
 $resolvedWrapperPath = (Resolve-Path -Path $WrapperPath).Path
+$wrapperArgText = ""
+foreach ($arg in $WrapperArgs) {
+    $wrapperArgText += " `"$(([string]$arg).Replace('"', '\"'))`""
+}
 $resolvedLauncherPath = ""
 if (-not [string]::IsNullOrWhiteSpace($LauncherPath) -and (Test-Path -LiteralPath $LauncherPath)) {
     $resolvedLauncherPath = (Resolve-Path -Path $LauncherPath).Path
@@ -65,7 +70,7 @@ if ($resolvedLauncherPath) {
     if (-not (Test-Path -LiteralPath $wscriptExe)) {
         throw "wscript.exe nao encontrado em $wscriptExe"
     }
-    $arguments = "//b //nologo `"$resolvedLauncherPath`""
+    $arguments = "//b //nologo `"$resolvedLauncherPath`"$wrapperArgText"
     $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $arguments
 } else {
     $powerShellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) {
@@ -73,7 +78,7 @@ if ($resolvedLauncherPath) {
     } else {
         "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     }
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$resolvedWrapperPath`""
+    $arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$resolvedWrapperPath`"$wrapperArgText"
     $action = New-ScheduledTaskAction -Execute $powerShellExe -Argument $arguments
 }
 

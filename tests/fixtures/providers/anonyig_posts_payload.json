@@ -1,0 +1,86 @@
+{
+  "result": {
+    "count": 3,
+    "page_info": {
+      "has_next_page": false,
+      "end_cursor": null
+    },
+    "edges": [
+      {
+        "node": {
+          "__typename": "GraphImage",
+          "id": "111",
+          "shortcode": "IMG111",
+          "taken_at_timestamp": 1710000000,
+          "edge_media_to_caption": {
+            "edges": [
+              {
+                "node": {
+                  "text": "simple image caption"
+                }
+              }
+            ]
+          },
+          "display_resources": [
+            {
+              "src": "https://cdn.example.com/post-image-low.jpg"
+            },
+            {
+              "url_downloadable": "https://media.anonyig.com/get?filename=post-image.jpg"
+            }
+          ]
+        }
+      },
+      {
+        "node": {
+          "__typename": "GraphVideo",
+          "id": "222",
+          "shortcode": "VID222",
+          "taken_at_timestamp": 1710000100,
+          "is_video": true,
+          "caption": "video caption",
+          "video_url": "https://cdn.example.com/post-video.mp4"
+        }
+      },
+      {
+        "node": {
+          "__typename": "GraphSidecar",
+          "id": "333",
+          "shortcode": "CAR333",
+          "taken_at_timestamp": 1710000200,
+          "is_profile_grid_pinned": true,
+          "edge_media_to_caption": {
+            "edges": [
+              {
+                "node": {
+                  "text": "carousel caption"
+                }
+              }
+            ]
+          },
+          "edge_sidecar_to_children": {
+            "edges": [
+              {
+                "node": {
+                  "__typename": "GraphImage",
+                  "display_resources": [
+                    {
+                      "url_downloadable": "https://media.anonyig.com/get?filename=carousel-1.jpg"
+                    }
+                  ]
+                }
+              },
+              {
+                "node": {
+                  "__typename": "GraphVideo",
+                  "is_video": true,
+                  "video_url": "https://cdn.example.com/carousel-2.mp4"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

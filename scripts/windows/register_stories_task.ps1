@@ -3,6 +3,7 @@
 param(
     [string]$TaskName = "MonitorInstagramStories",
     [string]$WrapperPath = (Join-Path $PSScriptRoot "run_stories_job.ps1"),
+    [string[]]$WrapperArgs = @(),
     [string]$LauncherPath = "",
     [ValidateSet("TwiceDaily", "Hourly")]
     [string]$Schedule = "TwiceDaily",
@@ -24,6 +25,7 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
 & $targetScript `
     -TaskName $TaskName `
     -WrapperPath $WrapperPath `
+    -WrapperArgs $WrapperArgs `
     -LauncherPath $LauncherPath `
     -Schedule $Schedule `
     -AtTimes $AtTimes `

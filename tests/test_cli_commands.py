@@ -15,8 +15,8 @@ def test_cli_no_command_returns_2(capsys):
 def test_cli_run_invokes_main(monkeypatch, tmp_path):
     called = {"value": False}
 
-    def fake_main():
-        called["value"] = True
+    def fake_main(config_path: str = "config.json"):
+        called["value"] = config_path
         return 0
 
     cfg = tmp_path / "config.json"
@@ -25,7 +25,46 @@ def test_cli_run_invokes_main(monkeypatch, tmp_path):
     monkeypatch.setattr("monitor_instagram.cli.main", fake_main)
     code = cli.cli(["run", "--config", str(cfg)])
     assert code == 0
-    assert called["value"] is True
+    assert called["value"] == str(cfg)
+
+
+def test_cli_config_migrate_writes_v2_file(tmp_path, capsys):
+    source = tmp_path / "config.json"
+    target = tmp_path / "config.v2.json"
+    source.write_text(
+        json.dumps({
+            "profiles": ["story_user", "post_user"],
+            "categories": ["stories", "posts"],
+            "category_profiles": {"stories": ["story_user"], "posts": ["post_user"]},
+            "posts": {"enabled": True, "lookback_days": 3},
+        }),
+        encoding="utf-8",
+    )
+
+    code = cli.cli(["config", "migrate", "--input", str(source), "--output", str(target)])
+    migrated = json.loads(target.read_text(encoding="utf-8"))
+    captured = capsys.readouterr()
+
+    assert code == 0
+    assert "Config v2 written" in captured.out
+    assert migrated["version"] == 2
+    assert migrated["profiles"] == [
+        {"username": "story_user", "stories": True, "posts": False},
+        {"username": "post_user", "stories": False, "posts": True},
+    ]
+
+
+def test_cli_config_migrate_refuses_existing_target(tmp_path, capsys):
+    source = tmp_path / "config.json"
+    target = tmp_path / "config.v2.json"
+    source.write_text(json.dumps({"profiles": ["u1"], "categories": ["stories"]}), encoding="utf-8")
+    target.write_text("{}", encoding="utf-8")
+
+    code = cli.cli(["config", "migrate", "--input", str(source), "--output", str(target)])
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "already exists" in captured.err
 
 
 def test_cli_alert_preview_outputs_text(capsys):
