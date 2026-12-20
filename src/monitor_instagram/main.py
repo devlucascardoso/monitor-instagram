@@ -16,6 +16,7 @@ from .extractors.anonyig import extract_items_anonyig_playwright_diagnostic
 from .extractors.common import _build_candidate_fingerprints, _dedupe_items, _sanitize_username, build_dedupe_key
 from .extractors.diagnostics import format_provider_exception
 from .extractors.instasaved import extract_items_instasaved_stories_api
+from .extractors.sssinstagram import extract_items_sssinstagram_stories_playwright
 from .extractors.storynavigation import extract_items_storynavigation_stories_api
 from .posts import POSTS_CATEGORY
 from .posts_runtime import process_posts_profile
@@ -194,6 +195,13 @@ def _extract_items_from_story_provider(
             username=username,
             timeout_s=timeout_s,
             retries=max(1, int(extract_retries)),
+        )
+        return items, error, []
+    if provider == "sssinstagram":
+        items, error = extract_items_sssinstagram_stories_playwright(
+            username=username,
+            headless=headless,
+            timeout_ms=timeout_ms,
         )
         return items, error, []
     return [], f"Provider invalido: {provider!r}. Esperado um de {ALLOWED_STORY_PROVIDERS!r}", []

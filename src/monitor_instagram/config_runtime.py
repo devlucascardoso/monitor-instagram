@@ -8,7 +8,7 @@ from .config_v2 import is_config_v2, normalize_config_v2_to_runtime
 
 ALLOWED_CATEGORIES = {"posts", "stories", "highlights", "reels"}
 MISSION_CATEGORY = "stories"
-ALLOWED_STORY_PROVIDERS = ("instasaved", "anonyig", "storynavigation")
+ALLOWED_STORY_PROVIDERS = ("instasaved", "anonyig", "storynavigation", "sssinstagram")
 DEFAULT_POSTS_CONFIG: dict[str, object] = {
     "enabled": False,
     "lookback_days": 3,

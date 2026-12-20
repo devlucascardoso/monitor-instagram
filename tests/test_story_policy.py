@@ -28,6 +28,15 @@ def test_accepts_storynavigation_story_source():
     assert reason == ""
 
 
+def test_accepts_sssinstagram_story_source():
+    accepted, reason = classify_story_item_acceptance(
+        {"category": "stories", "source": "sssinstagram_api_stories"}
+    )
+
+    assert accepted is True
+    assert reason == ""
+
+
 def test_rejects_untrusted_story_source():
     accepted, reason = classify_story_item_acceptance(
         {"category": "stories", "source": "anonyig_dom_fallback"}

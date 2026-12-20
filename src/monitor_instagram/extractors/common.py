@@ -21,6 +21,8 @@ KNOWN_MEDIA_HOST_TOKENS = (
     "media.anonyig.com",
     "instasaved.net",
     "storynavigation.com",
+    "sssinstagram.com",
+    "media.sssinstagram.com",
     "stories-cdn.fun",
 )
 

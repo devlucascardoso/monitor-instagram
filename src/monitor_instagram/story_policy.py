@@ -1,6 +1,11 @@
 from .config_runtime import MISSION_CATEGORY
 
-TRUSTED_STORY_SOURCES = {"anonyig_api_stories", "instasaved_api_stories", "storynavigation_api_stories"}
+TRUSTED_STORY_SOURCES = {
+    "anonyig_api_stories",
+    "instasaved_api_stories",
+    "storynavigation_api_stories",
+    "sssinstagram_api_stories",
+}
 
 
 def classify_story_item_acceptance(item: dict) -> tuple[bool, str]:
