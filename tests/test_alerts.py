@@ -76,7 +76,7 @@ class TestGetAlertDefinition:
         defn = get_alert_definition("FALHA_EXECUCAO", "pt-BR")
         assert defn["severity"] == "critical"
         assert defn["reason"] == "FALHA_EXECUCAO"
-        assert "execucao" in defn["title"].lower()
+        assert "parou com erro" in defn["title"].lower()
 
     def test_known_reason_en_us(self):
         defn = get_alert_definition("FALHA_EXECUCAO", "en-US")

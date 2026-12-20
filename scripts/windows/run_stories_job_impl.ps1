@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ProjectRoot = $PSScriptRoot,
     [string]$ConfigPath = "config.json",
     [string]$PythonExe = "python",
@@ -6,6 +6,8 @@ param(
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
     [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [int]$CircuitBreakerFailureThreshold = 3,
+    [int]$CircuitBreakerCooldownHours = 12,
     [long]$MinFreeBytes = 2GB,
     [switch]$DryRun
 )
@@ -566,27 +568,27 @@ function Get-AlertDefinition {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "critical"
-                title = "Falha de execucao"
-                impact = "A execucao atual nao foi concluida."
-                action = "Verifique Python/Task Scheduler e rode o job novamente."
+                title = "O programa parou com erro"
+                impact = "A coleta de agora não terminou."
+                action = "Vale dar uma olhada ou pedir para eu verificar os logs."
             }
         }
         "RELATORIO_AUSENTE" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "critical"
-                title = "Relatorio ausente"
-                impact = "A execucao terminou sem arquivo stories_run."
-                action = "Verifique permissao de escrita em runs/logs e o log do wrapper."
+                title = "Coleta terminou sem salvar o resumo"
+                impact = "Não foi possível confirmar se baixou os arquivos."
+                action = "Vale pedir para eu verificar o que aconteceu."
             }
         }
         "RELATORIO_INVALIDO" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "critical"
-                title = "Relatorio invalido"
-                impact = "O JSON da run nao pode ser lido."
-                action = "Inspecione o arquivo JSON e execute o job novamente."
+                title = "Resumo da coleta corrompido"
+                impact = "Não deu para ler o resultado dessa coleta."
+                action = "Vale pedir para eu verificar o arquivo de resumo."
             }
         }
         "NOVOS_STORIES" {
@@ -594,53 +596,53 @@ function Get-AlertDefinition {
                 reason = $normalizedReason
                 severity = "info"
                 title = "Novos stories baixados"
-                impact = "Novos stories foram salvos nesta execucao."
-                action = "Opcional: revisar a pasta de downloads."
+                impact = "Novos arquivos foram salvos na pasta downloads."
+                action = "Nenhuma ação necessária."
             }
         }
         "DISCO_QUASE_CHEIO" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "critical"
-                title = "Espaco em disco insuficiente"
-                impact = "Sem espaco livre suficiente para downloads/estado."
-                action = "Libere ou aumente o disco e rode novamente."
+                title = "Pouco espaço livre no computador"
+                impact = "Pode faltar espaço para salvar novos vídeos e fotos."
+                action = "Libere espaço no disco para continuar baixando."
             }
         }
         "DOWNLOADS_COM_FALHA" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "warning"
-                title = "Downloads com falha"
-                impact = "Parte das midias pode nao ter sido salva."
-                action = "Revise failed_downloads e rode retry manual se necessario."
+                title = "Alguns arquivos não foram baixados"
+                impact = "Parte dos stories ou posts ficou para trás."
+                action = "Na próxima rodada ele tenta de novo; se repetir, me avise."
             }
         }
         "PROFILE_STATUS_CRITICO" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "warning"
-                title = "Status critico de perfil"
-                impact = "Pelo menos um perfil ficou com extracao nao confiavel."
-                action = "Confira profile_status/provider_statuses e valide username/providers."
+                title = "Problema ao ler alguns perfis"
+                impact = "O site pode estar lento ou fora do ar para esses perfis."
+                action = "Se continuar assim em outras rodadas, vale checar o site."
             }
         }
         "ZERO_EXTRACTED_CONSECUTIVO" {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "warning"
-                title = "Streak de zero extracao"
-                impact = "Runs consecutivas sem extracao aumentam risco de perda."
-                action = "Valide saude dos providers/conectividade e ajuste o threshold."
+                title = "Várias coletas seguidas sem baixar nada"
+                impact = "Pode ser que o site tenha parado de funcionar de novo."
+                action = "Me avise para eu testar o site e corrigir antes de perder conteúdo."
             }
         }
         default {
             return [ordered]@{
                 reason = $normalizedReason
                 severity = "warning"
-                title = "Alerta operacional"
-                impact = "A run registrou uma anomalia operacional."
-                action = "Revise o log do wrapper e o relatorio da run."
+                title = "Aviso do monitor"
+                impact = "Aconteceu algo fora do esperado nesta coleta."
+                action = "Se repetir, me avise para eu dar uma olhada."
             }
         }
     }
@@ -707,12 +709,8 @@ function Build-AggregatedAlertPayload {
         $lines += "Project: $resolvedProjectRoot"
         $lines += "Events: $($Events.Count)"
     } else {
-        $lines += "$severityEmoji [stories-job] Alertas da Execucao"
-        $lines += "Severidade: $severityLabel"
+        $lines += "$severityEmoji Monitor Instagram — Aviso"
         $lines += "Quando: $timestamp"
-        $lines += "Host: $hostName"
-        $lines += "Projeto: $resolvedProjectRoot"
-        $lines += "Eventos: $($Events.Count)"
     }
 
     $idx = 1
@@ -743,16 +741,16 @@ function Build-AggregatedAlertPayload {
                 $lines += "Debug: reason=$([string](Get-ObjectPropertyValue -Object $entry -Name "reason")) severity=$([string](Get-ObjectPropertyValue -Object $entry -Name "severity"))"
             }
         } else {
-            $lines += "Impacto: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
-            $lines += "Proxima acao: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
+            $lines += "O que aconteceu: $([string](Get-ObjectPropertyValue -Object $entry -Name "impact"))"
+            $lines += "O que fazer: $([string](Get-ObjectPropertyValue -Object $entry -Name "action"))"
             if ($detailsList.Count -gt 0) {
-                $lines += "Detalhe: $($detailsList[0])"
+                $lines += "Detalhes: $($detailsList[0])"
             }
             if ($detailsList.Count -gt 1) {
-                $lines += "Detalhes adicionais: $($detailsList.Count - 1)"
+                $lines += "Mais detalhes: +$($detailsList.Count - 1)"
             }
             if ($group.Count -gt 1) {
-                $lines += "Ocorrencias: $($group.Count)"
+                $lines += "Quantas vezes: $($group.Count)"
             }
             if ($IncludeDebug) {
                 $lines += "Debug: reason=$([string](Get-ObjectPropertyValue -Object $entry -Name "reason")) severity=$([string](Get-ObjectPropertyValue -Object $entry -Name "severity"))"
@@ -990,6 +988,68 @@ if ($lowestFree -ne $null -and $lowestFree -lt $MinFreeBytes) {
     exit 10
 }
 
+function Test-AllProfilesUnhealthy {
+    param(
+        [int]$Extracted,
+        [object]$ProfileStatusCounts
+    )
+    if ($Extracted -ne 0 -or $null -eq $ProfileStatusCounts) { return $false }
+    $keys = if ($ProfileStatusCounts -is [System.Collections.IDictionary]) {
+        @($ProfileStatusCounts.Keys)
+    } else {
+        @($ProfileStatusCounts.PSObject.Properties.Name)
+    }
+    if ($keys.Count -eq 0) { return $false }
+    $unhealthy = @("inconclusive", "provider_issue", "unknown")
+    foreach ($k in $keys) {
+        if ($unhealthy -notcontains ([string]$k).Trim().ToLowerInvariant()) { return $false }
+    }
+    return $true
+}
+
+function Get-CircuitBreakerSkipUntil {
+    param([object]$State)
+    $raw = [string](Get-ObjectPropertyValue -Object $State -Name "circuit_open_until" -Default "")
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($raw, [ref]$parsed)) { return $null }
+    if ($parsed -gt [DateTimeOffset]::Now) { return $parsed }
+    return $null
+}
+
+function Get-PreviousAllInconclusiveStreak {
+    param([object]$State)
+    if ($null -eq $State) { return 0 }
+    $hasStreak = if ($State -is [System.Collections.IDictionary]) {
+        $State.Contains("all_inconclusive_streak")
+    } else {
+        $State.PSObject.Properties.Name -contains "all_inconclusive_streak"
+    }
+    if ($hasStreak) {
+        return [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $State -Name "all_inconclusive_streak" -Default 0) -Default 0))
+    }
+    $lastExtracted = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $State -Name "last_extracted" -Default -1) -Default -1
+    $lastCounts = Get-ObjectPropertyValue -Object $State -Name "last_profile_status_counts" -Default $null
+    if ($lastExtracted -eq 0 -and (Test-AllProfilesUnhealthy -Extracted 0 -ProfileStatusCounts $lastCounts)) {
+        return [Math]::Max(0, (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $State -Name "zero_extracted_streak" -Default 0) -Default 0))
+    }
+    return 0
+}
+
+$preRunState = Read-JsonFile -Path $jobStatePath
+if ($CircuitBreakerFailureThreshold -gt 0 -and $CircuitBreakerCooldownHours -gt 0) {
+    $openUntil = Get-CircuitBreakerSkipUntil -State $preRunState
+    if ($null -ne $openUntil) {
+        Write-JobLog "Execucao pulada: circuit breaker aberto ate $($openUntil.ToString('yyyy-MM-ddTHH:mm:ssK'))." "WARN"
+        Send-Heartbeat -Event "success" -ExitCode 0 -Details "skipped-circuit-breaker"
+        exit 0
+    }
+    $rawOpenUntil = [string](Get-ObjectPropertyValue -Object $preRunState -Name "circuit_open_until" -Default "")
+    if (-not [string]::IsNullOrWhiteSpace($rawOpenUntil)) {
+        Write-JobLog "Cooldown do circuit breaker expirado; executando sonda de recuperacao."
+    }
+}
+
 if ($heartbeatEnabled -and $heartbeatSendStart) {
     Send-Heartbeat -Event "start" -ExitCode 0 -Details "job-started"
 }
@@ -1067,7 +1127,6 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
                 }
                 Write-JobLog ("PYTHON> {0}" -f $_)
             }
-            Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue
         }
 
         if (Test-Path $stderrFile) {
@@ -1077,7 +1136,6 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
                 }
                 Write-JobLog ("PYTHON> {0}" -f $_)
             }
-            Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue
         }
     } catch {
         $finalExitCode = 9001
@@ -1085,6 +1143,9 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         $excType = $_.Exception.GetType().FullName
         $excMsg = $_.Exception.Message
         Write-JobLog "Erro ao executar python (exe='$PythonExe' wd='$resolvedProjectRoot' type=$excType): $excMsg" "ERROR"
+    } finally {
+        if ($stdoutFile -and (Test-Path $stdoutFile)) { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue }
+        if ($stderrFile -and (Test-Path $stderrFile)) { Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue }
     }
 
     if ($finalExitCode -eq 0) {
@@ -1177,8 +1238,15 @@ if ($reportObj.PSObject.Properties.Name -contains "profiles" -and $reportObj.pro
         }
         $profileStatusCounts[$profileStatus] = (ConvertTo-IntSafe -Value $profileStatusCounts[$profileStatus] -Default 0) + 1
 
-        if ($profileStatus -in @("not_found_confirmed", "provider_issue")) {
-            $criticalProfileStatuses += "${username}:$profileStatus"
+        if ($profileStatus -in @("not_found_confirmed", "not_found", "private", "provider_issue")) {
+            $friendlyStatus = switch ($profileStatus) {
+                "not_found_confirmed" { "perfil não encontrado (mudou de @ ou foi apagado)" }
+                "not_found" { "perfil não encontrado (mudou de @ ou foi apagado)" }
+                "private" { "perfil virou privado" }
+                "provider_issue" { "site falhou ao ler este perfil" }
+                default { $profileStatus }
+            }
+            $criticalProfileStatuses += "@${username} — $friendlyStatus"
         }
     }
 }
@@ -1192,7 +1260,7 @@ if ($profileStatusCounts.Count -gt 0) {
 }
 
 if ($failedDownloads -gt 0) {
-    $detail = "Relatorio '$($reportFile.Name)' registrou failed_downloads=$failedDownloads."
+    $detail = "$failedDownloads arquivo(s) não puderam ser baixados nesta rodada."
     Register-AlertEvent -Reason "DOWNLOADS_COM_FALHA" -Details $detail
 }
 
@@ -1220,7 +1288,7 @@ if ($alertNewStoriesEnabled -and $downloaded -ge $alertNewStoriesMinDownloaded) 
 }
 
 if ($criticalProfileStatuses.Count -gt 0) {
-    $detail = "Relatorio '$($reportFile.Name)' registrou status critico em perfil: $($criticalProfileStatuses -join "; ")."
+    $detail = ($criticalProfileStatuses -join "; ")
     Register-AlertEvent -Reason "PROFILE_STATUS_CRITICO" -Details $detail
 }
 
@@ -1254,8 +1322,25 @@ if ($jobState -and $jobState.PSObject.Properties.Name -contains "zero_extracted_
 }
 
 $currentStreak = if ($extracted -eq 0) { $previousStreak + 1 } else { 0 }
+$previousAllInconclusiveStreak = Get-PreviousAllInconclusiveStreak -State $jobState
+$allUnhealthy = Test-AllProfilesUnhealthy -Extracted $extracted -ProfileStatusCounts $profileStatusCounts
+$circuitOpenUntil = $null
+if ($allUnhealthy) {
+    $currentAllInconclusiveStreak = $previousAllInconclusiveStreak + 1
+    if ($CircuitBreakerFailureThreshold -gt 0 -and $CircuitBreakerCooldownHours -gt 0 -and $currentAllInconclusiveStreak -ge $CircuitBreakerFailureThreshold) {
+        $circuitOpenUntil = ([DateTimeOffset]::Now.AddHours($CircuitBreakerCooldownHours)).ToString("yyyy-MM-ddTHH:mm:ssK")
+        Write-JobLog "Circuit breaker aberto por ${CircuitBreakerCooldownHours}h (ate $circuitOpenUntil) apos $currentAllInconclusiveStreak execucoes consecutivas sem extracao e com 100% dos perfis em falha/inconclusive." "WARN"
+    }
+} else {
+    $currentAllInconclusiveStreak = 0
+    if ($previousAllInconclusiveStreak -ge $CircuitBreakerFailureThreshold -and $CircuitBreakerFailureThreshold -gt 0) {
+        Write-JobLog "Circuit breaker fechado: recuperacao detectada."
+    }
+}
 $newState = [ordered]@{
     zero_extracted_streak = $currentStreak
+    all_inconclusive_streak = $currentAllInconclusiveStreak
+    circuit_open_until = $circuitOpenUntil
     last_report_file = $reportFile.Name
     last_run_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
     last_exit_code = 0

@@ -6,6 +6,7 @@ from typing import Callable
 
 from .download import guess_extension
 from .extractors.anonyig import extract_items_anonyig_posts_playwright_diagnostic
+from .extractors.storynavigation import extract_items_storynavigation_posts_api
 from .extractors.common import _build_candidate_fingerprints, _dedupe_items, _sanitize_username, build_dedupe_key
 from .posts import (
     POSTS_CATEGORY,
@@ -28,6 +29,21 @@ def extract_post_items(
 
     Example: extract_post_items(username="alice", cfg=cfg, timeout_ms=30000)
     """
+    providers = cfg.get("provider_preference")
+    use_storynavigation = isinstance(providers, list) and "storynavigation" in providers
+    if use_storynavigation:
+        timeouts = cfg.get("timeouts") if isinstance(cfg.get("timeouts"), dict) else {}
+        timeout_s = max(5, int(timeout_ms / 1000))
+        retries = max(1, int(timeouts.get("extract_retries", 2)))
+        items, error = extract_items_storynavigation_posts_api(
+            username=username,
+            posts_config=cfg["posts"],
+            timeout_s=timeout_s,
+            retries=retries,
+        )
+        errors = [error] if error else []
+        status = _classify_posts_provider_status(item_count=len(items), error=error)
+        return _dedupe_items(items), {"storynavigation": len(items)}, errors, {"storynavigation": status}
     items, error = extract_items_anonyig_posts_playwright_diagnostic(
         username=username,
         posts_config=cfg["posts"],

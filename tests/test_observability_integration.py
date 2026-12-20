@@ -178,6 +178,9 @@ def test_daily_summary_aggregates_profile_and_provider(tmp_path: Path) -> None:
         "downloaded": 3,
         "skipped_seen": 7,
         "failed_downloads": 1,
+        "posts_downloaded": 0,
+        "posts_media_downloaded": 0,
+        "posts_failed": 0,
     }
 
     profile_map = {item["username"]: item for item in summary["profiles"]}

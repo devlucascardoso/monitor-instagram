@@ -8,7 +8,7 @@ from .config_v2 import is_config_v2, normalize_config_v2_to_runtime
 
 ALLOWED_CATEGORIES = {"posts", "stories", "highlights", "reels"}
 MISSION_CATEGORY = "stories"
-ALLOWED_STORY_PROVIDERS = ("instasaved", "anonyig")
+ALLOWED_STORY_PROVIDERS = ("instasaved", "anonyig", "storynavigation")
 DEFAULT_POSTS_CONFIG: dict[str, object] = {
     "enabled": False,
     "lookback_days": 3,
@@ -56,11 +56,7 @@ def normalize_provider_preference(value: object) -> List[str]:
             out.append(item)
 
     if not out:
-        out = list(ALLOWED_STORY_PROVIDERS)
-
-    for provider in ALLOWED_STORY_PROVIDERS:
-        if provider not in out:
-            out.append(provider)
+        return ["anonyig", "instasaved"]
 
     return out
 
@@ -91,8 +87,20 @@ def normalize_category_profiles(value: object) -> dict[str, List[str] | str]:
         if isinstance(profiles, str) and profiles.strip().lower() == "all":
             out[clean_category] = "all"
             continue
+        if _is_all_profile_list(profiles):
+            out[clean_category] = "all"
+            continue
         out[clean_category] = normalize_profile_list(profiles, key=f"category_profiles.{clean_category}")
     return out
+
+
+def _is_all_profile_list(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 1
+        and isinstance(value[0], str)
+        and value[0].strip().lower() == "all"
+    )
 
 
 def _read_bool_setting(settings: dict[str, object], key: str) -> bool:

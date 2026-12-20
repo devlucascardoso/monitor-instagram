@@ -1,4 +1,4 @@
-# Load shared helpers if not already available (when called independently of run_stories_job.ps1).
+﻿# Load shared helpers if not already available (when called independently of run_stories_job.ps1).
 if (-not (Get-Command Get-ObjectPropertyValue -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot "common.ps1")
 }
@@ -77,6 +77,11 @@ function Build-DailySummaryForDay {
         Sort-Object Name
 
     $totals = New-MetricBucket
+    $postsTotals = @{
+        downloaded_posts = 0
+        downloaded_media = 0
+        failed_downloads = 0
+    }
     $profilesMap = @{}
     $providersMap = @{}
     $runIds = @()
@@ -109,6 +114,9 @@ function Build-DailySummaryForDay {
             if (-not $profilesMap.ContainsKey($username)) {
                 $profilesMap[$username] = New-MetricBucket
                 $profilesMap[$username]["providers"] = @{}
+                $profilesMap[$username]["posts_downloaded"] = 0
+                $profilesMap[$username]["posts_media_downloaded"] = 0
+                $profilesMap[$username]["posts_failed"] = 0
             }
             $profileBucket = $profilesMap[$username]
             Add-MetricsFromSource -Bucket $profileBucket -Source $profile -IncrementRuns
@@ -176,6 +184,33 @@ function Build-DailySummaryForDay {
                 }
             }
         }
+
+        $postsBlock = Get-ObjectPropertyValue -Object $reportObj -Name "posts"
+        if ($postsBlock) {
+            $postProfiles = Get-ObjectPropertyValue -Object $postsBlock -Name "profiles" -Default @()
+            foreach ($postProfile in $postProfiles) {
+                $postUser = [string](Get-ObjectPropertyValue -Object $postProfile -Name "username")
+                if ([string]::IsNullOrWhiteSpace($postUser)) {
+                    $postUser = "unknown"
+                }
+                if (-not $profilesMap.ContainsKey($postUser)) {
+                    $profilesMap[$postUser] = New-MetricBucket
+                    $profilesMap[$postUser]["providers"] = @{}
+                    $profilesMap[$postUser]["posts_downloaded"] = 0
+                    $profilesMap[$postUser]["posts_media_downloaded"] = 0
+                    $profilesMap[$postUser]["posts_failed"] = 0
+                }
+                $pPosts = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $postProfile -Name "downloaded_posts") -Default 0
+                $pMedia = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $postProfile -Name "downloaded_media") -Default 0
+                $pFail = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $postProfile -Name "failed_downloads") -Default 0
+                $profilesMap[$postUser]["posts_downloaded"] += $pPosts
+                $profilesMap[$postUser]["posts_media_downloaded"] += $pMedia
+                $profilesMap[$postUser]["posts_failed"] += $pFail
+                $postsTotals["downloaded_posts"] += $pPosts
+                $postsTotals["downloaded_media"] += $pMedia
+                $postsTotals["failed_downloads"] += $pFail
+            }
+        }
     }
 
     $profileRows = @()
@@ -201,6 +236,9 @@ function Build-DailySummaryForDay {
             downloaded = ConvertTo-IntSafe -Value $profileBucket["downloaded"] -Default 0
             skipped_seen = ConvertTo-IntSafe -Value $profileBucket["skipped_seen"] -Default 0
             failed_downloads = ConvertTo-IntSafe -Value $profileBucket["failed_downloads"] -Default 0
+            posts_downloaded = ConvertTo-IntSafe -Value $profileBucket["posts_downloaded"] -Default 0
+            posts_media_downloaded = ConvertTo-IntSafe -Value $profileBucket["posts_media_downloaded"] -Default 0
+            posts_failed = ConvertTo-IntSafe -Value $profileBucket["posts_failed"] -Default 0
             providers = $providerRows
         }
     }
@@ -231,6 +269,9 @@ function Build-DailySummaryForDay {
             downloaded = ConvertTo-IntSafe -Value $totals["downloaded"] -Default 0
             skipped_seen = ConvertTo-IntSafe -Value $totals["skipped_seen"] -Default 0
             failed_downloads = ConvertTo-IntSafe -Value $totals["failed_downloads"] -Default 0
+            posts_downloaded = ConvertTo-IntSafe -Value $postsTotals["downloaded_posts"] -Default 0
+            posts_media_downloaded = ConvertTo-IntSafe -Value $postsTotals["downloaded_media"] -Default 0
+            posts_failed = ConvertTo-IntSafe -Value $postsTotals["failed_downloads"] -Default 0
         }
         profiles = $profileRows
         providers = $providerRows
@@ -370,21 +411,26 @@ function Format-DailyDigestMessage {
     $totalDownloaded = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "downloaded") -Default 0
     $totalSkipped = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "skipped_seen") -Default 0
     $totalFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "failed_downloads") -Default 0
+    $totalPosts = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "posts_downloaded") -Default 0
+    $totalPostMedia = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "posts_media_downloaded") -Default 0
+    $totalPostsFailed = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $totalsObj -Name "posts_failed") -Default 0
+    $combinedFailed = $totalFailed + $totalPostsFailed
 
     $profilesWithAlert = 0
     foreach ($profile in $profiles) {
-        $profileFailures = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
+        $profileFailures = (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0) + `
+            (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "posts_failed") -Default 0)
         if ($profileFailures -gt 0) {
             $profilesWithAlert += 1
         }
     }
 
-    # Order by operational relevance: failures first, then new downloads.
+    # Order by operational relevance: failures first, then total new downloads.
     $sortedProfiles = @(
         $profiles |
             Sort-Object `
-                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "failed_downloads") -Default 0) } }, `
-                @{ Expression = { -1 * (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "downloaded") -Default 0) } }, `
+                @{ Expression = { -1 * ((ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "failed_downloads") -Default 0) + (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "posts_failed") -Default 0)) } }, `
+                @{ Expression = { -1 * ((ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "downloaded") -Default 0) + (ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $_ -Name "posts_media_downloaded") -Default 0)) } }, `
                 @{ Expression = { [string](Get-ObjectPropertyValue -Object $_ -Name "username" -Default "") } }
     )
 
@@ -411,25 +457,88 @@ function Format-DailyDigestMessage {
         "OK"
     }
     if ($language -eq "en-US") {
-        if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
+        if ($combinedFailed -gt 0 -or $profilesWithAlert -gt 0) {
             $statusLabel = "attention"
             $actionLine = "Next action: review failed runs in runs/logs and rerun if needed."
-        } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
+        } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0 -and $totalPostMedia -eq 0) {
             $statusLabel = "no activity"
             $actionLine = "Next action: verify profile/provider health if this is unexpected."
         } else {
             $statusLabel = "ok"
         }
     } else {
-        if ($totalFailed -gt 0 -or $profilesWithAlert -gt 0) {
-            $statusLabel = "atencao"
-            $actionLine = "Proxima acao: revisar runs com falha em runs/logs e reexecutar se necessario."
-        } elseif ($totalExtracted -eq 0 -and $totalDownloaded -eq 0) {
-            $statusLabel = "sem atividade"
-            $actionLine = "Proxima acao: validar saude de perfil/provider se isso for inesperado."
+        $lines = @()
+        if ($combinedFailed -gt 0 -or $profilesWithAlert -gt 0) {
+            $statusLabel = "$warningEmoji Atenção: houve $combinedFailed falha(s) hoje."
+            $actionLine = "Se repetir amanhã, me avise para eu dar uma olhada."
+        } elseif ($totalDownloaded -eq 0 -and $totalPostMedia -eq 0 -and $totalExtracted -eq 0) {
+            $statusLabel = "Nenhum arquivo novo hoje."
+            $actionLine = "Se isso se repetir nos próximos dias, me avise para eu testar o site."
         } else {
-            $statusLabel = "ok"
+            $statusLabel = "$okEmoji Tudo funcionando normalmente!"
         }
+
+        $headerPrefix = if ([string]::IsNullOrWhiteSpace($digestEmoji)) { "Resumo do dia" } else { "$digestEmoji Resumo do dia" }
+        $lines += "$headerPrefix ($dayKey)"
+        $lines += $statusLabel
+        $lines += ""
+        $lines += "Stories baixados: $totalDownloaded"
+        $lines += "Posts baixados: $totalPosts"
+        if ($combinedFailed -gt 0) {
+            $lines += "Falhas: $combinedFailed"
+        }
+        $lines += "Rodadas hoje: $runsCount"
+        if (-not [string]::IsNullOrWhiteSpace($actionLine)) {
+            $lines += ""
+            $lines += $actionLine
+        }
+
+        $activeLines = @()
+        $quietCount = 0
+        foreach ($profile in $sortedProfiles) {
+            $username = [string](Get-ObjectPropertyValue -Object $profile -Name "username")
+            $sDown = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "downloaded") -Default 0
+            $sFail = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "failed_downloads") -Default 0
+            $pDown = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "posts_downloaded") -Default 0
+            $pMedia = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "posts_media_downloaded") -Default 0
+            $pFail = ConvertTo-IntSafe -Value (Get-ObjectPropertyValue -Object $profile -Name "posts_failed") -Default 0
+            $pTotalFail = $sFail + $pFail
+
+            if ($sDown -eq 0 -and $pDown -eq 0 -and $pMedia -eq 0 -and $pTotalFail -eq 0) {
+                $quietCount += 1
+                continue
+            }
+
+            $parts = @()
+            if ($sDown -gt 0) {
+                $label = if ($sDown -eq 1) { "story" } else { "stories" }
+                $parts += "$sDown $label"
+            }
+            if ($pDown -gt 0 -or $pMedia -gt 0) {
+                $postLabel = if ($pDown -eq 1) { "post" } else { "posts" }
+                $parts += "$pDown $postLabel"
+            }
+            if ($pTotalFail -gt 0) {
+                $failLabel = if ($pTotalFail -eq 1) { "falha" } else { "falhas" }
+                $parts += "$pTotalFail $failLabel"
+            }
+
+            $indicator = if ($pTotalFail -gt 0) { $warningEmoji } else { "•" }
+            $activeLines += "$indicator @$username — $($parts -join ", ")"
+        }
+
+        if ($activeLines.Count -gt 0) {
+            $lines += ""
+            $lines += "Por perfil:"
+            $lines += $activeLines
+        }
+        if ($quietCount -gt 0) {
+            $lines += ""
+            $otherLabel = if ($quietCount -eq 1) { "outro perfil sem novidade hoje." } else { "outros perfis sem novidade hoje." }
+            $lines += "(+ $quietCount $otherLabel)"
+        }
+
+        return ($lines -join [Environment]::NewLine)
     }
 
     $lines = @()
