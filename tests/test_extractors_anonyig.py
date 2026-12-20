@@ -190,3 +190,66 @@ def test_posts_pagination_stop_when_non_pinned_items_are_old():
     )
 
     assert should_stop is True
+
+
+def test_story_payload_v2_extracts_items_from_result_items():
+    payload = {
+        "result": {
+            "items": [
+                {
+                    "id": "999888",
+                    "type": "video",
+                    "url": "https://instagram.fdac187-1.fna.fbcdn.net/o1/v/story_v2.mp4",
+                },
+                {
+                    "id": "999889",
+                    "type": "image",
+                    "url": "https://scontent.cdninstagram.com/v/story_v2.jpg",
+                },
+            ],
+            "pageInfo": {"hasNextPage": False},
+        }
+    }
+
+    items = anonyig._extract_items_from_anonyig_story_payload(payload, "bruno_perini")
+
+    assert len(items) == 2
+    assert items[0]["story_pk"] == "999888"
+    assert items[0]["media_type"] == "video"
+    assert items[1]["story_pk"] == "999889"
+    assert items[1]["media_type"] == "image"
+
+
+def test_classify_empty_payloads_accepts_v2_result_items():
+    err = anonyig._classify_anonyig_empty_payloads([{"result": {"items": [], "pageInfo": {"hasNextPage": False}}}])
+    assert "error=empty_unverified" in err
+    assert "error_type=EmptyResult" in err
+
+
+def test_posts_payload_v2_extracts_carousel_items():
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    payload = {
+        "result": {
+            "items": [
+                {
+                    "id": "p_v2_1",
+                    "type": "carousel",
+                    "takenAt": now_iso,
+                    "caption": "Carrossel v2",
+                    "media": [
+                        {"type": "image", "url": "https://scontent.cdninstagram.com/v/c1.jpg"},
+                        {"type": "video", "url": "https://scontent.cdninstagram.com/v/c2.mp4"},
+                    ],
+                }
+            ]
+        }
+    }
+
+    items = anonyig._extract_items_from_anonyig_posts_payload(payload, "bruno_perini")
+
+    assert len(items) == 2
+    assert [(i["post_id"], i["media_index"], i["media_type"]) for i in items] == [
+        ("p_v2_1", 1, "image"),
+        ("p_v2_1", 2, "video"),
+    ]
+    assert items[0]["caption"] == "Carrossel v2"

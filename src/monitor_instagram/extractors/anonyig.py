@@ -28,8 +28,20 @@ def _extract_error_message_from_anonyig_payload(payload: object) -> Optional[str
     return None
 
 
+def _extract_anonyig_v2_media_url(item: dict) -> Tuple[Optional[str], str]:
+    raw_type = str(item.get("type") or "").strip().lower()
+    for key in ("url", "urlDownloadable", "urlWrapped"):
+        candidate = item.get(key)
+        if isinstance(candidate, str) and candidate and _is_likely_media_url(candidate):
+            media_type = raw_type if raw_type in {"image", "video"} else _infer_media_type_from_url(candidate)
+            return candidate, media_type
+    return None, ""
+
+
 def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> List[dict]:
     result = payload.get("result") if isinstance(payload, dict) else None
+    if isinstance(result, dict) and isinstance(result.get("items"), list):
+        result = result["items"]
     if not isinstance(result, list):
         return []
 
@@ -65,6 +77,8 @@ def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> L
                         media_type = "image"
 
         if not media_url:
+            media_url, media_type = _extract_anonyig_v2_media_url(story)
+        if not media_url:
             continue
         if not _is_likely_media_url(media_url):
             continue
@@ -91,7 +105,14 @@ def _classify_anonyig_empty_payloads(payloads: List[dict]) -> str:
         return format_provider_failure(
             "anonyig", "api_capture", "MissingApiResponse", "empty_unverified", "stories API response not captured"
         )
-    result_lists = [payload.get("result") for payload in payloads if isinstance(payload.get("result"), list)]
+    result_lists = [
+        payload["result"]["items"]
+        if isinstance(payload.get("result"), dict) and isinstance(payload["result"].get("items"), list)
+        else payload.get("result")
+        for payload in payloads
+        if isinstance(payload.get("result"), list)
+        or (isinstance(payload.get("result"), dict) and isinstance(payload["result"].get("items"), list))
+    ]
     if not result_lists:
         return format_provider_failure(
             "anonyig", "api_payload", "InvalidPayload", "provider_error", "expected result list in API payload"
@@ -270,8 +291,54 @@ def _extract_items_from_anonyig_post_node(node: dict, username: str, *, download
     return _dedupe_items(out)
 
 
+def _extract_items_from_anonyig_v2_post_item(item: dict, username: str, *, download_unknown_date: bool = False) -> List[dict]:
+    post_id = str(item.get("id") or "").strip()
+    if not post_id:
+        return []
+    taken_at = _extract_taken_at_from_anonyig_post_node(
+        {"taken_at": item.get("takenAt") or item.get("createdAt") or item.get("taken_at") or item.get("timestamp")}
+    )
+    if not taken_at and not download_unknown_date:
+        return []
+    caption = str(item.get("caption") or "").strip()
+    shortcode = str(item.get("shortcode") or item.get("code") or "").strip()
+    raw_media = item.get("media")
+    media_entries = raw_media if isinstance(raw_media, list) else [item]
+    out: List[dict] = []
+    for idx, entry in enumerate(media_entries, start=1):
+        if not isinstance(entry, dict):
+            continue
+        media_url, media_type = _extract_anonyig_v2_media_url(entry)
+        if not media_url:
+            continue
+        out.append(
+            {
+                "provider": "anonyig",
+                "category": POSTS_CATEGORY,
+                "username": _sanitize_username(username),
+                "post_id": post_id,
+                "media_index": idx,
+                "taken_at": taken_at,
+                "instagram_url": f"https://www.instagram.com/p/{shortcode}/" if shortcode else "",
+                "download_url": media_url,
+                "media_type": media_type,
+                "media_fingerprint": f"post:{post_id}:{idx}",
+                "caption": caption,
+                "shortcode": shortcode,
+                "is_pinned": _is_anonyig_post_pinned(item),
+            }
+        )
+    return out
+
+
 def _extract_items_from_anonyig_posts_payload(payload: dict, username: str, *, download_unknown_date: bool = False) -> List[dict]:
     result = payload.get("result") if isinstance(payload, dict) else None
+    if isinstance(result, dict) and isinstance(result.get("items"), list):
+        out_v2: List[dict] = []
+        for item in result["items"]:
+            if isinstance(item, dict):
+                out_v2.extend(_extract_items_from_anonyig_v2_post_item(item, username, download_unknown_date=download_unknown_date))
+        return _dedupe_items(out_v2)
     edges = result.get("edges") if isinstance(result, dict) else None
     if not isinstance(edges, list):
         return []
@@ -512,12 +579,12 @@ def extract_items_anonyig_playwright_diagnostic(
             page = browser.new_page()
 
             def on_response(response):
-                if "/api/v1/instagram/stories" not in response.url:
+                if "/api/v1/instagram/stories" not in response.url and "/api/v2/instagram/stories" not in response.url:
                     return
                 if response.request.resource_type not in {"xhr", "fetch"}:
                     return
                 if response.status != 200:
-                    if response.status in {401, 403, 429}:
+                    if response.status in {401, 403, 422, 429}:
                         error = "blocked"
                     else:
                         error = "provider_error"
@@ -570,7 +637,7 @@ def extract_items_anonyig_playwright_diagnostic(
 
                 stage = "stories_tab"
                 clicked = False
-                stories_btn = page.locator("button.tabs-component__button:has-text('stories')")
+                stories_btn = page.locator("button.tabs-component__button:has-text('stories'), button:has-text('STORIES')")
                 if stories_btn.count() > 0:
                     try:
                         stories_btn.first.click(timeout=3000, force=True)

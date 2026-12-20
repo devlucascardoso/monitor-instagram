@@ -6,6 +6,7 @@ from typing import Callable
 
 from .download import guess_extension
 from .extractors.anonyig import extract_items_anonyig_posts_playwright_diagnostic
+from .extractors.sssinstagram import extract_items_sssinstagram_posts_playwright
 from .extractors.storynavigation import extract_items_storynavigation_posts_api
 from .extractors.common import _build_candidate_fingerprints, _dedupe_items, _sanitize_username, build_dedupe_key
 from .posts import (
@@ -30,20 +31,13 @@ def extract_post_items(
     Example: extract_post_items(username="alice", cfg=cfg, timeout_ms=30000)
     """
     providers = cfg.get("provider_preference")
-    use_storynavigation = isinstance(providers, list) and "storynavigation" in providers
-    if use_storynavigation:
-        timeouts = cfg.get("timeouts") if isinstance(cfg.get("timeouts"), dict) else {}
-        timeout_s = max(5, int(timeout_ms / 1000))
-        retries = max(1, int(timeouts.get("extract_retries", 2)))
-        items, error = extract_items_storynavigation_posts_api(
-            username=username,
-            posts_config=cfg["posts"],
-            timeout_s=timeout_s,
-            retries=retries,
-        )
-        errors = [error] if error else []
-        status = _classify_posts_provider_status(item_count=len(items), error=error)
-        return _dedupe_items(items), {"storynavigation": len(items)}, errors, {"storynavigation": status}
+    ordered = [
+        p
+        for p in (providers if isinstance(providers, list) else [])
+        if p in {"storynavigation", "sssinstagram", "anonyig"}
+    ]
+    if ordered:
+        return _extract_posts_with_fallback(username=username, cfg=cfg, timeout_ms=timeout_ms, providers=ordered)
     items, error = extract_items_anonyig_posts_playwright_diagnostic(
         username=username,
         posts_config=cfg["posts"],
@@ -225,6 +219,47 @@ def _update_posts_media_stats(stats: PostsProfileRunStats, status: str) -> None:
         stats.skipped_seen += 1
     elif status == "failed":
         stats.failed_downloads += 1
+
+
+def _call_posts_provider(*, provider: str, username: str, cfg: dict, timeout_ms: int) -> tuple[list[PostMediaItem], str | None]:
+    if provider == "storynavigation":
+        timeouts = cfg.get("timeouts") if isinstance(cfg.get("timeouts"), dict) else {}
+        return extract_items_storynavigation_posts_api(
+            username=username,
+            posts_config=cfg["posts"],
+            timeout_s=max(5, int(timeout_ms / 1000)),
+            retries=max(1, int(timeouts.get("extract_retries", 2))),
+        )
+    if provider == "anonyig":
+        return extract_items_anonyig_posts_playwright_diagnostic(
+            username=username,
+            posts_config=cfg["posts"],
+            headless=bool(cfg.get("headless", True)),
+            timeout_ms=timeout_ms,
+        )
+    return extract_items_sssinstagram_posts_playwright(
+        username=username,
+        posts_config=cfg["posts"],
+        headless=bool(cfg.get("headless", True)),
+        timeout_ms=timeout_ms,
+    )
+
+
+def _extract_posts_with_fallback(
+    *, username: str, cfg: dict, timeout_ms: int, providers: list[str]
+) -> tuple[list[PostMediaItem], dict[str, int], list[str], dict[str, str]]:
+    counts: dict[str, int] = {}
+    statuses: dict[str, str] = {}
+    errors: list[str] = []
+    for provider in providers:
+        items, error = _call_posts_provider(provider=provider, username=username, cfg=cfg, timeout_ms=timeout_ms)
+        counts[provider] = len(items)
+        statuses[provider] = _classify_posts_provider_status(item_count=len(items), error=error)
+        if error:
+            errors.append(error)
+        if items or not error:
+            return _dedupe_items(items), counts, errors, statuses
+    return [], counts, errors, statuses
 
 
 def _classify_posts_provider_status(*, item_count: int, error: str | None) -> str:
