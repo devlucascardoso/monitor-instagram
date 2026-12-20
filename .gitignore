@@ -12,6 +12,9 @@ env/
 .pytest_cache/
 .mypy_cache/
 htmlcov/
+.coverage
+.playwright-cli/
+output/
 *.egg-info/
 
 # Local runtime artifacts
