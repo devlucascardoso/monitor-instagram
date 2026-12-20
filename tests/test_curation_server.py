@@ -1,0 +1,82 @@
+"""Testes de integração HTTP local para CurationHttpServer."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from monitor_instagram.curation_server import create_curation_server
+
+
+@pytest.fixture
+def curation_url(tmp_path: Path) -> Iterator[tuple[str, Path]]:
+    media = tmp_path / "downloads" / "dav1app" / "stories" / "2026-04-23" / "clip.mp4"
+    media.parent.mkdir(parents=True, exist_ok=True)
+    media.write_bytes(b"0123456789")
+    server = create_curation_server(tmp_path, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", tmp_path
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_get_ui_e_api_items(curation_url: tuple[str, Path]) -> None:
+    base_url, _ = curation_url
+    html = urllib.request.urlopen(f"{base_url}/").read().decode("utf-8")
+    assert "Curadoria — MonitorInstagram" in html
+
+    payload = json.loads(urllib.request.urlopen(f"{base_url}/api/items?bucket=pending").read().decode("utf-8"))
+    assert payload["profiles"] == [{"profile": "dav1app", "count": 1}]
+    assert payload["items"][0]["filename"] == "clip.mp4"
+
+
+def test_media_range_e_protecao_404(curation_url: tuple[str, Path]) -> None:
+    base_url, _ = curation_url
+    req = urllib.request.Request(
+        f"{base_url}/media/pending/dav1app/stories/2026-04-23/clip.mp4",
+        headers={"Range": "bytes=2-5"},
+    )
+    with urllib.request.urlopen(req) as resp:
+        assert resp.status == 206
+        assert resp.headers["Content-Range"] == "bytes 2-5/10"
+        assert resp.read() == b"2345"
+
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(f"{base_url}/media/pending/../../config.json")
+    assert exc.value.code == 404
+
+
+def test_move_undo_e_json_invalido(curation_url: tuple[str, Path]) -> None:
+    base_url, tmp_path = curation_url
+    move_req = urllib.request.Request(
+        f"{base_url}/api/move",
+        data=json.dumps({
+            "from_bucket": "pending",
+            "relpath": "dav1app/stories/2026-04-23/clip.mp4",
+            "to_bucket": "approved",
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    moved = json.loads(urllib.request.urlopen(move_req).read().decode("utf-8"))
+    assert moved == {"moved_to": "clip.mp4"}
+    assert (tmp_path / "aprovados" / "dav1app" / "stories" / "clip.mp4").is_file()
+
+    undo_req = urllib.request.Request(f"{base_url}/api/undo", method="POST")
+    undone = json.loads(urllib.request.urlopen(undo_req).read().decode("utf-8"))
+    assert undone == {"undone": True}
+    assert (tmp_path / "downloads" / "dav1app" / "stories" / "2026-04-23" / "clip.mp4").is_file()
+
+    bad_req = urllib.request.Request(f"{base_url}/api/move", data=b"{invalid", method="POST")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(bad_req)
+    assert exc.value.code == 400

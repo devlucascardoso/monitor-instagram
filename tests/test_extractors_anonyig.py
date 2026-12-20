@@ -2,6 +2,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 import monitor_instagram.extractors.anonyig as anonyig
 
 
@@ -52,6 +54,22 @@ def test_extract_items_anonyig_playwright_wraps_diagnostic(monkeypatch):
     items = anonyig.extract_items_anonyig_playwright(username="u", category="stories", headless=True, timeout_ms=1000)
     assert items == []
     assert called["value"] is True
+
+
+@pytest.mark.parametrize(
+    ("payloads", "error_type", "error"),
+    [
+        ([], "MissingApiResponse", "empty_unverified"),
+        ([{"result": []}], "EmptyResult", "empty_unverified"),
+        ([{"unexpected": []}], "InvalidPayload", "provider_error"),
+        ([{"result": [{"pk": "1"}]}], "InvalidStoryItems", "provider_error"),
+    ],
+)
+def test_classify_anonyig_empty_payload_shapes(payloads, error_type, error):
+    diagnostic = anonyig._classify_anonyig_empty_payloads(payloads)
+
+    assert f"error_type={error_type}" in diagnostic
+    assert f"error={error}" in diagnostic
 
 
 def test_extract_items_from_posts_payload_handles_media_types():

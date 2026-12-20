@@ -8,6 +8,8 @@ param(
     [int]$MaxAttempts = 3,
     [int[]]$BackoffSeconds = @(30, 90),
     [int]$ZeroExtractedConsecutiveAlertThreshold = 3,
+    [int]$CircuitBreakerFailureThreshold = 3,
+    [int]$CircuitBreakerCooldownHours = 12,
     [long]$MinFreeBytes = 2GB,
     [switch]$DryRun
 )
@@ -28,6 +30,8 @@ if (-not (Test-Path -LiteralPath $targetScript)) {
     -MaxAttempts $MaxAttempts `
     -BackoffSeconds $BackoffSeconds `
     -ZeroExtractedConsecutiveAlertThreshold $ZeroExtractedConsecutiveAlertThreshold `
+    -CircuitBreakerFailureThreshold $CircuitBreakerFailureThreshold `
+    -CircuitBreakerCooldownHours $CircuitBreakerCooldownHours `
     -MinFreeBytes $MinFreeBytes `
     -DryRun:$DryRun
 

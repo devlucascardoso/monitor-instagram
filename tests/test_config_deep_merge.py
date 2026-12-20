@@ -191,3 +191,6 @@ class TestNormalizeCategoryProfiles:
 
     def test_accepts_all_keyword(self):
         assert normalize_category_profiles({"posts": "all"}) == {"posts": "all"}
+
+    def test_accepts_all_keyword_inside_single_item_list(self):
+        assert normalize_category_profiles({"stories": ["all"]}) == {"stories": "all"}

@@ -57,6 +57,8 @@ class _DummyPage:
         payloads=None,
         stories_btn_count: int = 1,
         response_url: str = "https://anonyig.com/api/v1/instagram/stories",
+        response_status: int = 200,
+        goto_error: Exception | None = None,
     ):
         self._response_handler = None
         self._markers = markers or {}
@@ -64,6 +66,8 @@ class _DummyPage:
         self._payloads = list(payloads or [])
         self._stories_btn_count = stories_btn_count
         self._response_url = response_url
+        self._response_status = response_status
+        self._goto_error = goto_error
         self.url = "https://anonyig.com/en1/"
 
     def on(self, event: str, handler):
@@ -71,9 +75,11 @@ class _DummyPage:
         self._response_handler = handler
 
     def goto(self, *args, **kwargs):
+        if self._goto_error:
+            raise self._goto_error
         for payload in self._payloads:
             resp = _DummyResponse(
-                url=self._response_url, status=200, payload=payload, resource_type="xhr"
+                url=self._response_url, status=self._response_status, payload=payload, resource_type="xhr"
             )
             self._response_handler(resp)
         return None
@@ -208,7 +214,7 @@ def test_anonyig_diagnostic_ignores_dom_links_when_no_api_items(monkeypatch):
     items, err = anonyig.extract_items_anonyig_playwright_diagnostic(
         username="u", category="stories", headless=True, timeout_ms=1000
     )
-    assert err is None
+    assert "error=provider_error" in (err or "")
     assert items == []
 
 
@@ -220,7 +226,49 @@ def test_anonyig_diagnostic_provider_error_from_payload_message(monkeypatch):
         username="u", category="stories", headless=True, timeout_ms=1000
     )
     assert items == []
-    assert "provider error" in (err or "")
+    assert "stage=api_payload" in (err or "")
+    assert "error_type=ProviderPayloadError" in (err or "")
+    assert "error=provider_error" in (err or "")
+
+
+def test_anonyig_diagnostic_preserves_navigation_exception(monkeypatch):
+    page = _DummyPage(goto_error=TimeoutError("navigation timeout token=secret"))
+    monkeypatch.setattr(anonyig, "sync_playwright", lambda: _SyncPlaywrightCtx(page))
+
+    items, error = anonyig.extract_items_anonyig_playwright_diagnostic(
+        username="u", category="stories", headless=True, timeout_ms=1000
+    )
+
+    assert items == []
+    assert "stage=landing_navigation" in (error or "")
+    assert "error_type=TimeoutError" in (error or "")
+    assert "secret" not in (error or "")
+
+
+def test_anonyig_diagnostic_does_not_treat_endpoint_404_as_removed_profile(monkeypatch):
+    page = _DummyPage(payloads=[{}], response_status=404)
+    monkeypatch.setattr(anonyig, "sync_playwright", lambda: _SyncPlaywrightCtx(page))
+
+    items, error = anonyig.extract_items_anonyig_playwright_diagnostic(
+        username="removed", category="stories", headless=True, timeout_ms=1000
+    )
+
+    assert items == []
+    assert "stage=api_response" in (error or "")
+    assert "error=provider_error" in (error or "")
+
+
+def test_anonyig_diagnostic_reports_api_json_parse_error(monkeypatch):
+    page = _DummyPage(payloads=[ValueError("invalid json")])
+    monkeypatch.setattr(anonyig, "sync_playwright", lambda: _SyncPlaywrightCtx(page))
+
+    items, error = anonyig.extract_items_anonyig_playwright_diagnostic(
+        username="u", category="stories", headless=True, timeout_ms=1000
+    )
+
+    assert items == []
+    assert "stage=api_payload_parse" in (error or "")
+    assert "error_type=ValueError" in (error or "")
 
 
 def test_anonyig_posts_diagnostic_returns_filtered_api_items(monkeypatch):

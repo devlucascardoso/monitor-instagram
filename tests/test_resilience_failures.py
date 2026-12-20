@@ -110,8 +110,36 @@ def test_instasaved_extract_retries_on_request_exception(monkeypatch: pytest.Mon
     )
 
     assert items == []
-    assert isinstance(error, str) and "request error" in error
+    assert isinstance(error, str) and "stage=landing_request" in error
+    assert "error_type=Timeout" in error
+    assert "error=timeout" in error
     assert fake.calls == 3
+
+
+def test_instasaved_distinguishes_removed_profile_from_technical_failure():
+    items, error = instasaved_extractor._extract_items_from_instasaved_story_payload(
+        {"error": "Profile not found"},
+        "removed_profile",
+    )
+
+    assert items == []
+    assert "stage=payload" in (error or "")
+    assert "error_type=ProfileNotFound" in (error or "")
+    assert "error=not_found" in (error or "")
+
+
+def test_instasaved_payload_message_reports_expected_shape():
+    message = instasaved_extractor._extract_instasaved_payload_message({"unexpected": True})
+
+    assert "unexpected" in message
+    assert "expected medias list" in message
+
+
+def test_instasaved_payload_failure_reports_invalid_payload():
+    error = instasaved_extractor._classify_instasaved_payload_failure(["unexpected"])
+
+    assert "error_type=InvalidPayload" in error
+    assert "error=provider_error" in error
 
 
 def test_load_seen_keys_recovers_from_corrupted_state(tmp_path: Path):

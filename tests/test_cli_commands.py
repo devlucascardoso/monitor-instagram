@@ -35,7 +35,7 @@ def test_cli_config_migrate_writes_v2_file(tmp_path, capsys):
         json.dumps({
             "profiles": ["story_user", "post_user"],
             "categories": ["stories", "posts"],
-            "category_profiles": {"stories": ["story_user"], "posts": ["post_user"]},
+            "category_profiles": {"stories": ["story_user"], "posts": ["all"]},
             "posts": {"enabled": True, "lookback_days": 3},
         }),
         encoding="utf-8",
@@ -49,7 +49,7 @@ def test_cli_config_migrate_writes_v2_file(tmp_path, capsys):
     assert "Config v2 written" in captured.out
     assert migrated["version"] == 2
     assert migrated["profiles"] == [
-        {"username": "story_user", "stories": True, "posts": False},
+        {"username": "story_user", "stories": True, "posts": True},
         {"username": "post_user", "stories": False, "posts": True},
     ]
 

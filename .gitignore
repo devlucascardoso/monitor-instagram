@@ -16,6 +16,8 @@ htmlcov/
 
 # Local runtime artifacts
 downloads/
+aprovados/
+descartados/
 runs/
 state/
 *.log

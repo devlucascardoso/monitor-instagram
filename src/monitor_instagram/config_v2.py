@@ -69,14 +69,20 @@ def _migrate_profiles(raw: dict[str, object]) -> list[dict[str, object]]:
 
 def _profiles_for_category(raw: dict[str, object], category: str, fallback: list[object]) -> set[str]:
     category_profiles = raw.get("category_profiles")
+    if isinstance(category_profiles, dict) and _is_all_profile_selection(category_profiles.get(category)):
+        return {item.strip() for item in fallback if isinstance(item, str) and item.strip()}
     if isinstance(category_profiles, dict) and isinstance(category_profiles.get(category), list):
         return {item.strip() for item in category_profiles[category] if isinstance(item, str) and item.strip()}
-    if isinstance(category_profiles, dict) and category_profiles.get(category) == "all":
-        return {item.strip() for item in fallback if isinstance(item, str) and item.strip()}
     categories = raw.get("categories", [])
     if category not in categories:
         return set()
     return {item.strip() for item in fallback if isinstance(item, str) and item.strip()}
+
+
+def _is_all_profile_selection(value: object) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "all"
+    return isinstance(value, list) and len(value) == 1 and isinstance(value[0], str) and value[0].strip().lower() == "all"
 
 
 def _build_v2_app(raw: dict[str, object]) -> dict[str, object]:

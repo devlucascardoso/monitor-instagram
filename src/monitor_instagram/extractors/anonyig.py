@@ -1,3 +1,4 @@
+import sys
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
@@ -10,6 +11,7 @@ from .common import (
     _is_likely_media_url,
     _sanitize_username,
 )
+from .diagnostics import format_provider_exception, format_provider_failure
 
 try:
     from playwright.sync_api import sync_playwright
@@ -82,6 +84,25 @@ def _extract_items_from_anonyig_story_payload(payload: dict, username: str) -> L
         )
 
     return _dedupe_items(out)
+
+
+def _classify_anonyig_empty_payloads(payloads: List[dict]) -> str:
+    if not payloads:
+        return format_provider_failure(
+            "anonyig", "api_capture", "MissingApiResponse", "empty_unverified", "stories API response not captured"
+        )
+    result_lists = [payload.get("result") for payload in payloads if isinstance(payload.get("result"), list)]
+    if not result_lists:
+        return format_provider_failure(
+            "anonyig", "api_payload", "InvalidPayload", "provider_error", "expected result list in API payload"
+        )
+    if any(result for result in result_lists):
+        return format_provider_failure(
+            "anonyig", "api_payload", "InvalidStoryItems", "provider_error", "non-empty result had no valid media"
+        )
+    return format_provider_failure(
+        "anonyig", "api_payload", "EmptyResult", "empty_unverified", "empty result without profile existence signal"
+    )
 
 def _extract_caption_from_anonyig_post_node(node: dict) -> str:
     direct = node.get("caption") or node.get("edge_media_to_caption")
@@ -480,10 +501,14 @@ def extract_items_anonyig_playwright_diagnostic(
         return [], "username invalido"
 
     payloads: List[dict] = []
+    response_errors: List[str] = []
+    stage = "playwright_start"
 
     try:
         with sync_playwright() as playwright:
+            stage = "browser_launch"
             browser = playwright.chromium.launch(headless=headless)
+            stage = "page_create"
             page = browser.new_page()
 
             def on_response(response):
@@ -492,10 +517,18 @@ def extract_items_anonyig_playwright_diagnostic(
                 if response.request.resource_type not in {"xhr", "fetch"}:
                     return
                 if response.status != 200:
+                    if response.status in {401, 403, 429}:
+                        error = "blocked"
+                    else:
+                        error = "provider_error"
+                    response_errors.append(
+                        format_provider_failure("anonyig", "api_response", "HttpStatus", error, f"status={response.status}")
+                    )
                     return
                 try:
                     body = response.json()
-                except Exception:
+                except Exception as exc:
+                    response_errors.append(format_provider_exception("anonyig", "api_payload_parse", exc))
                     return
                 if isinstance(body, dict):
                     payloads.append(body)
@@ -503,10 +536,12 @@ def extract_items_anonyig_playwright_diagnostic(
             page.on("response", on_response)
 
             try:
+                stage = "landing_navigation"
                 page.goto("https://anonyig.com/en1/", timeout=timeout_ms)
                 page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
                 page.wait_for_timeout(1200)
 
+                stage = "profile_search"
                 search = page.locator("input").first
                 search.fill(clean_username)
                 search.press("Enter")
@@ -525,10 +560,15 @@ def extract_items_anonyig_playwright_diagnostic(
                 )
                 if isinstance(page_markers, dict):
                     if bool(page_markers.get("blocked")):
-                        return [], "anonyig blocked/captcha"
+                        return [], format_provider_failure(
+                            "anonyig", "profile_lookup", "ProviderBlocked", "blocked", "blocked or captcha marker"
+                        )
                     if bool(page_markers.get("notFound")):
-                        return [], "anonyig not_found"
+                        return [], format_provider_failure(
+                            "anonyig", "profile_lookup", "ProfileNotFound", "not_found", "profile unavailable"
+                        )
 
+                stage = "stories_tab"
                 clicked = False
                 stories_btn = page.locator("button.tabs-component__button:has-text('stories')")
                 if stories_btn.count() > 0:
@@ -553,6 +593,7 @@ def extract_items_anonyig_playwright_diagnostic(
 
                 page.wait_for_timeout(4500)
 
+                stage = "payload_extract"
                 api_items: List[dict] = []
                 for payload in payloads:
                     api_items.extend(_extract_items_from_anonyig_story_payload(payload, clean_username))
@@ -566,18 +607,28 @@ def extract_items_anonyig_playwright_diagnostic(
                         continue
                     message_lc = msg.lower()
                     if "not found" in message_lc or "doesn't exist" in message_lc or "does not exist" in message_lc:
-                        return [], f"anonyig not_found: {msg}"
+                        return [], format_provider_failure(
+                            "anonyig", "api_payload", "ProfileNotFound", "not_found", msg
+                        )
                     if "captcha" in message_lc or "blocked" in message_lc or "too many requests" in message_lc:
-                        return [], f"anonyig blocked: {msg}"
-                    return [], f"anonyig provider error: {msg}"
+                        return [], format_provider_failure(
+                            "anonyig", "api_payload", "ProviderBlocked", "blocked", msg
+                        )
+                    return [], format_provider_failure(
+                        "anonyig", "api_payload", "ProviderPayloadError", "provider_error", msg
+                    )
 
-                return [], None
+                if response_errors:
+                    return [], response_errors[0]
+                return [], _classify_anonyig_empty_payloads(payloads)
             finally:
+                if sys.exc_info()[0] is None:
+                    stage = "browser_close"
                 browser.close()
     except KeyboardInterrupt:
         return [], "anonyig interrupted"
-    except Exception:
-        return [], "anonyig provider error"
+    except Exception as exc:
+        return [], format_provider_exception("anonyig", stage, exc)
 
 
 def extract_items_anonyig_playwright(*, username: str, category: str, headless: bool, timeout_ms: int) -> List[dict]:
