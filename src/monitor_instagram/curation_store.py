@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +53,45 @@ class CurationStore:
     def __init__(self, base_dir: Path) -> None:
         self.base_dir = base_dir.resolve()
         self._history: list[MoveRecord] = []
+        self._cache: dict[str, list[MediaItem]] = {}
+        self._caption_cache: dict[tuple[str, str], str] = {}
+
+    def invalidate_cache(self, bucket: str | None = None) -> None:
+        """Limpa o cache em memória de um bucket específico ou de todos."""
+        if bucket is None:
+            self._cache.clear()
+            self._caption_cache.clear()
+        else:
+            self._cache.pop(bucket, None)
+            if bucket == "pending":
+                self._caption_cache.clear()
+
+    def _get_bucket_items(self, bucket: str, *, refresh: bool = False) -> list[MediaItem]:
+        if refresh or bucket not in self._cache:
+            root = self.bucket_root(bucket)
+            scanned = self._scan_bucket(root, bucket, category="all", profile=None) if root.exists() else []
+            self._cache[bucket] = sorted(scanned, key=lambda it: (it.profile, it.date_folder, it.filename), reverse=True)
+        return self._cache[bucket]
+
+    def query_bucket(
+        self,
+        *,
+        bucket: str = "pending",
+        category: str = "all",
+        profile: str | None = None,
+        refresh: bool = False,
+    ) -> tuple[list[dict[str, object]], list[MediaItem], int]:
+        """Retorna (perfis_contagem, itens_filtrados, total_bytes) com 1 única varredura cacheada."""
+        all_items = self._get_bucket_items(bucket, refresh=refresh)
+        cat_items = all_items if category == "all" else [it for it in all_items if it.category == category]
+        counts: dict[str, int] = {}
+        total_bytes = 0
+        for item in cat_items:
+            counts[item.profile] = counts.get(item.profile, 0) + 1
+            total_bytes += item.size_bytes
+        profiles = [{"profile": name, "count": count} for name, count in sorted(counts.items())]
+        filtered = cat_items if not profile else [it for it in cat_items if it.profile == profile]
+        return profiles, filtered, total_bytes
 
     def bucket_root(self, bucket: str) -> Path:
         """Retorna o diretório raiz de um bucket válido. Exemplo: store.bucket_root('pending')."""
@@ -74,18 +116,13 @@ class CurationStore:
         profile: str | None = None,
     ) -> list[MediaItem]:
         """Lista arquivos de mídia filtrados por bucket, categoria e perfil."""
-        root = self.bucket_root(bucket)
-        if not root.exists():
-            return []
-        items = self._scan_bucket(root, bucket, category, profile)
-        return sorted(items, key=lambda it: (it.profile, it.date_folder, it.filename), reverse=True)
+        _, filtered, _ = self.query_bucket(bucket=bucket, category=category, profile=profile)
+        return filtered
 
     def summarize_profiles(self, bucket: str = "pending", category: str = "all") -> list[dict[str, object]]:
         """Retorna contagem de itens por perfil para a barra lateral."""
-        counts: dict[str, int] = {}
-        for item in self.list_items(bucket=bucket, category=category):
-            counts[item.profile] = counts.get(item.profile, 0) + 1
-        return [{"profile": name, "count": count} for name, count in sorted(counts.items())]
+        profiles, _, _ = self.query_bucket(bucket=bucket, category=category)
+        return profiles
 
     def move_item(self, from_bucket: str, relpath: str, to_bucket: str) -> MoveRecord:
         """Move mídia entre buckets e limpa pasta de data vazia ao sair de pending."""
@@ -100,7 +137,17 @@ class CurationStore:
             self._prune_empty_parents(source.parent, self.bucket_root("pending") / profile / category)
         record = MoveRecord(source=source, destination=destination, from_bucket=from_bucket, to_bucket=to_bucket)
         self._history.append(record)
+        self._update_cache_after_move(from_bucket, relpath, to_bucket, destination)
         return record
+
+    def _update_cache_after_move(self, from_bucket: str, relpath: str, to_bucket: str, destination: Path) -> None:
+        if from_bucket in self._cache:
+            self._cache[from_bucket] = [it for it in self._cache[from_bucket] if it.relpath != relpath]
+        if to_bucket in self._cache:
+            parsed = self._parse_item(self.bucket_root(to_bucket), to_bucket, destination)
+            if parsed is not None:
+                self._cache[to_bucket].insert(0, parsed)
+                self._cache[to_bucket].sort(key=lambda it: (it.profile, it.date_folder, it.filename), reverse=True)
 
     def undo_last(self) -> MoveRecord | None:
         """Desfaz a última movimentação registrada na sessão atual."""
@@ -111,7 +158,76 @@ class CurationStore:
             return None
         last.source.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(last.destination), str(last.source))
+        self.invalidate_cache(last.from_bucket)
+        self.invalidate_cache(last.to_bucket)
         return last
+
+    def bucket_size_bytes(self, bucket: str, category: str = "all") -> int:
+        """Retorna a soma em bytes das mídias existentes no bucket/categoria."""
+        _, _, total_bytes = self.query_bucket(bucket=bucket, category=category)
+        return total_bytes
+
+    def empty_discarded(self) -> tuple[int, int]:
+        """Remove definitivamente as mídias em descartados/ e retorna (arquivos, bytes)."""
+        root = self.bucket_root("discarded")
+        if not root.exists():
+            return 0, 0
+        removed = 0
+        freed = 0
+        for path in list(root.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in MEDIA_EXTENSIONS:
+                continue
+            freed += path.stat().st_size
+            path.unlink()
+            removed += 1
+            self._prune_empty_parents(path.parent, root)
+        self._history = [rec for rec in self._history if rec.to_bucket != "discarded" and rec.from_bucket != "discarded"]
+        self.invalidate_cache("discarded")
+        return removed, freed
+
+    def read_caption(self, bucket: str, relpath: str) -> str:
+        """Lê a legenda (caption) do JSON de metadados de um post, ou '' se não existir."""
+        media_path = self.resolve_media_path(bucket, relpath)
+        profile, category = self._extract_profile_category(bucket, media_path)
+        if category != "posts":
+            return ""
+        match = re.match(r"^(.+_posts_[^_]+)_\d+(?:_\d+)?\.[^.]+$", media_path.name)
+        if not match:
+            return ""
+        meta_name = f"{match.group(1)}.json"
+        cache_key = (profile, meta_name)
+        if cache_key in self._caption_cache:
+            return self._caption_cache[cache_key]
+        caption = ""
+        for meta_path in self._candidate_metadata_paths(media_path.parent, profile, meta_name):
+            caption = self._load_caption_from_json(meta_path)
+            if caption:
+                break
+        self._caption_cache[cache_key] = caption
+        return caption
+
+    def reveal_in_explorer(self, bucket: str, relpath: str) -> Path:
+        """Abre o Windows Explorer destacando o arquivo solicitado dentro do bucket."""
+        target = self.resolve_media_path(bucket, relpath)
+        subprocess.Popen(["explorer.exe", f"/select,{target}"])
+        return target
+
+    def _candidate_metadata_paths(self, media_dir: Path, profile: str, meta_name: str) -> list[Path]:
+        candidates = [media_dir / meta_name]
+        pending_posts = self.bucket_root("pending") / profile / "posts"
+        if pending_posts.exists():
+            candidates.extend(pending_posts.rglob(meta_name))
+        return candidates
+
+    def _load_caption_from_json(self, meta_path: Path) -> str:
+        if not meta_path.is_file():
+            return ""
+        try:
+            payload = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return ""
+        caption = payload.get("caption") if isinstance(payload, dict) else ""
+        return caption.strip() if isinstance(caption, str) else ""
 
     def _scan_bucket(
         self,

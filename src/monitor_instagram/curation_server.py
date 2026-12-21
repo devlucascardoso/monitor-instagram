@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,13 +13,20 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .curation_store import CurationStore
 
 UI_HTML_PATH = Path(__file__).with_name("curation_ui.html")
+RevealCallable = Callable[[str, str], Path]
 
 
 class CurationHttpServer(ThreadingHTTPServer):
     """ThreadingHTTPServer com instância injetada de CurationStore."""
 
-    def __init__(self, server_address: tuple[str, int], store: CurationStore) -> None:
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        store: CurationStore,
+        reveal_fn: RevealCallable | None = None,
+    ) -> None:
         self.store = store
+        self.reveal_fn = reveal_fn or store.reveal_in_explorer
         super().__init__(server_address, CurationRouteResponder)
 
 
@@ -38,6 +46,9 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         if parsed.path == "/api/items":
             self._handle_list_items(parsed.query)
             return
+        if parsed.path == "/api/caption":
+            self._handle_caption(parsed.query)
+            return
         if parsed.path.startswith("/media/"):
             self._handle_media(parsed.path)
             return
@@ -51,6 +62,12 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         if parsed.path == "/api/undo":
             self._handle_undo()
             return
+        if parsed.path == "/api/empty-discarded":
+            self._handle_empty_discarded()
+            return
+        if parsed.path == "/api/reveal":
+            self._handle_reveal()
+            return
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def _handle_list_items(self, query: str) -> None:
@@ -58,13 +75,34 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         bucket = params.get("bucket", ["pending"])[0]
         category = params.get("category", ["all"])[0]
         profile = params.get("profile", [""])[0] or None
+        refresh = params.get("refresh", ["0"])[0] == "1"
         try:
-            profiles = self.server.store.summarize_profiles(bucket=bucket, category=category)
-            items = [it.to_dict() for it in self.server.store.list_items(bucket, category, profile)]
+            profiles, _, bucket_bytes = self.server.store.query_bucket(
+                bucket=bucket, category=category, profile=None, refresh=refresh
+            )
+            valid_names = {str(p["profile"]) for p in profiles}
+            selected_profile = profile if (profile and profile in valid_names) else (str(profiles[0]["profile"]) if profiles else "")
+            _, raw_items, _ = self.server.store.query_bucket(
+                bucket=bucket, category=category, profile=selected_profile or None, refresh=False
+            )
+            items = [it.to_dict() for it in raw_items] if selected_profile else []
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
-        self._send_json({"profiles": profiles, "items": items})
+        self._send_json(
+            {"profiles": profiles, "items": items, "bucket_bytes": bucket_bytes, "selected_profile": selected_profile}
+        )
+
+    def _handle_caption(self, query: str) -> None:
+        params = parse_qs(query)
+        bucket = params.get("bucket", [""])[0]
+        relpath = params.get("relpath", [""])[0]
+        try:
+            caption = self.server.store.read_caption(bucket, relpath)
+        except (ValueError, FileNotFoundError) as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self._send_json({"caption": caption})
 
     def _handle_media(self, raw_path: str) -> None:
         parts = raw_path[len("/media/") :].split("/", 1)
@@ -125,6 +163,19 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         record = self.server.store.undo_last()
         self._send_json({"undone": record is not None})
 
+    def _handle_empty_discarded(self) -> None:
+        deleted, freed_bytes = self.server.store.empty_discarded()
+        self._send_json({"deleted": deleted, "freed_bytes": freed_bytes})
+
+    def _handle_reveal(self) -> None:
+        try:
+            payload = self._read_json()
+            target = self.server.reveal_fn(str(payload["bucket"]), str(payload["relpath"]))
+        except (KeyError, ValueError, FileNotFoundError, json.JSONDecodeError, OSError) as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self._send_json({"revealed": str(target)})
+
     def _read_json(self) -> dict[str, object]:
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
@@ -143,6 +194,11 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def create_curation_server(base_dir: Path, host: str = "127.0.0.1", port: int = 8765) -> CurationHttpServer:
+def create_curation_server(
+    base_dir: Path,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    reveal_fn: RevealCallable | None = None,
+) -> CurationHttpServer:
     """Cria o servidor HTTP local de curadoria apontando para base_dir."""
-    return CurationHttpServer((host, port), CurationStore(base_dir))
+    return CurationHttpServer((host, port), CurationStore(base_dir), reveal_fn=reveal_fn)

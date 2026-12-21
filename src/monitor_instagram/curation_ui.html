@@ -9,25 +9,38 @@
       --bg: #0f1115; --panel: #161a22; --panel-2: #1d232e; --border: #2a3140;
       --text: #e6ebf5; --muted: #8f9bb3; --accent: #4f8cff;
       --ok: #22c55e; --bad: #ef4444; --warn: #f59e0b;
+      --sidebar-w: 360px; --caption-h: 130px;
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; height: 100vh; display: grid; grid-template-columns: 360px 1fr;
+      margin: 0; height: 100vh; display: grid; grid-template-columns: var(--sidebar-w) 6px 1fr;
       background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, sans-serif;
       overflow: hidden;
     }
     aside {
       display: flex; flex-direction: column; border-right: 1px solid var(--border);
-      background: var(--panel); min-height: 0;
+      background: var(--panel); min-height: 0; min-width: 220px; overflow: hidden;
     }
+    .splitter-v {
+      cursor: col-resize; background: transparent; border-right: 1px solid var(--border);
+      transition: background 0.15s;
+    }
+    .splitter-v:hover, .splitter-v.dragging { background: var(--accent); }
+    .splitter-h {
+      height: 6px; cursor: row-resize; background: transparent;
+      border-top: 1px solid var(--border); transition: background 0.15s; flex-shrink: 0;
+    }
+    .splitter-h:hover, .splitter-h.dragging { background: var(--accent); }
     .topbar { padding: 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .between { justify-content: space-between; }
     button {
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
       padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit;
     }
     button:hover { border-color: var(--accent); }
     button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.small { padding: 3px 8px; font-size: 12px; }
     .profiles {
       max-height: 32vh; overflow-y: auto; border-bottom: 1px solid var(--border); padding: 6px;
     }
@@ -41,26 +54,48 @@
     .items { flex: 1; overflow-y: auto; padding: 6px; }
     .date-header { font-size: 11px; color: var(--muted); text-transform: uppercase; padding: 8px 10px 4px; }
     .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-    main { display: flex; flex-direction: column; min-height: 0; }
+    .load-more { width: 100%; margin: 8px 0 4px; }
+    main { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
     .stage {
       flex: 1; display: flex; align-items: center; justify-content: center;
-      padding: 16px; min-height: 0; position: relative;
+      padding: 10px; min-height: 120px; position: relative; overflow: hidden;
     }
     .stage video, .stage img {
-      max-width: 100%; max-height: 100%; border-radius: 10px; background: #000;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      width: 100%; height: 100%; object-fit: contain; border-radius: 10px;
+      background: #000; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     }
     .empty { color: var(--muted); text-align: center; }
+    .caption-box {
+      height: var(--caption-h); min-height: 48px; max-height: 60vh; overflow-y: auto;
+      padding: 10px 16px; background: #12151c; font-size: 13px; color: #cbd5e1;
+      white-space: pre-wrap; flex-shrink: 0;
+    }
     .controls {
       border-top: 1px solid var(--border); background: var(--panel); padding: 12px 16px;
       display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      flex-shrink: 0;
     }
     .meta { font-size: 13px; color: var(--muted); }
     .meta strong { color: var(--text); }
     .btn-ok { background: #14532d; border-color: var(--ok); }
     .btn-bad { background: #7f1d1d; border-color: var(--bad); }
     .btn-undo { border-color: var(--warn); color: #fde68a; }
+    .btn-empty { border-color: var(--bad); color: #fca5a5; width: 100%; }
+    .bucket-size { font-size: 12px; color: var(--muted); }
+    .video-prefs { display: flex; gap: 6px; align-items: center; }
+    select.small {
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 3px 6px; border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer;
+    }
     .kbd { font-size: 11px; opacity: 0.75; margin-left: 4px; }
+    .toast {
+      position: fixed; top: 16px; right: 16px; background: #1f2937; color: #f9fafb;
+      border: 1px solid var(--accent); padding: 8px 14px; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font-size: 13px; z-index: 50;
+      opacity: 0; pointer-events: none; transform: translateY(-6px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
   </style>
 </head>
 <body>
@@ -76,15 +111,35 @@
         <button data-cat="stories">Stories</button>
         <button data-cat="posts">Posts</button>
       </div>
+      <div class="row between">
+        <div class="bucket-size" id="bucket-size">Carregando...</div>
+        <button id="btn-refresh" class="small" title="Reler pastas do disco">Atualizar</button>
+      </div>
+      <button id="btn-empty-discarded" class="btn-empty" style="display:none">Esvaziar descartados</button>
     </div>
     <div class="profiles" id="profiles"></div>
     <div class="items" id="items"></div>
   </aside>
+  <div class="splitter-v" id="splitter-v" title="Arraste para redimensionar a barra lateral"></div>
   <main>
     <div class="stage" id="stage"><div class="empty">Selecione um perfil para começar.</div></div>
+    <div class="splitter-h" id="splitter-h" style="display:none" title="Arraste para redimensionar a legenda"></div>
+    <div class="caption-box" id="caption" style="display:none"></div>
     <div class="controls">
       <div class="meta" id="meta">Nenhum item selecionado</div>
       <div class="row">
+        <div class="video-prefs" id="video-prefs" title="Preferências salvas para os próximos vídeos">
+          <button id="btn-autoplay" class="small">Autoplay</button>
+          <button id="btn-loop" class="small">Loop</button>
+          <select id="sel-speed" class="small" title="Velocidade de reprodução">
+            <option value="1">1x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2x</option>
+          </select>
+        </div>
+        <button id="btn-toggle-caption" class="small" style="display:none">Esconder legenda <span class="kbd">L</span></button>
+        <button id="btn-reveal" class="small" title="Mostrar arquivo no Windows Explorer">Abrir pasta <span class="kbd">O</span></button>
         <button id="btn-prev">Anterior <span class="kbd">←</span></button>
         <button id="btn-next">Próximo <span class="kbd">→</span></button>
         <button id="btn-approve" class="btn-ok">Aprovar <span class="kbd">A</span></button>
@@ -93,49 +148,217 @@
       </div>
     </div>
   </main>
+  <div class="toast" id="toast"></div>
   <script>
-    const state = { bucket: "pending", category: "all", profile: "", profiles: [], items: [], idx: 0 };
+    const PAGE_SIZE = 150;
+    const savedVol = Number(localStorage.getItem("curacao_video_volume"));
+    const state = {
+      bucket: "pending", category: "all", profile: "", profiles: [], items: [],
+      bucketBytes: 0, idx: 0, visibleLimit: PAGE_SIZE, currentCaption: "",
+      captionHidden: localStorage.getItem("curacao_caption_hidden") === "1",
+      autoplay: localStorage.getItem("curacao_autoplay") === "1",
+      loop: localStorage.getItem("curacao_loop") === "1",
+      muted: localStorage.getItem("curacao_video_muted") === "1",
+      volume: Number.isFinite(savedVol) && localStorage.getItem("curacao_video_volume") !== null
+        ? Math.min(1, Math.max(0, savedVol))
+        : 1,
+      speed: Number(localStorage.getItem("curacao_video_speed")) || 1,
+    };
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmtSize = (bytes) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(2)} MB`;
 
-    async function load() {
-      const qs = new URLSearchParams({ bucket: state.bucket, category: state.category, profile: state.profile });
-      const res = await fetch(`/api/items?${qs}`);
-      const payload = await res.json();
-      state.profiles = payload.profiles;
-      if (!state.profile || !state.profiles.some((p) => p.profile === state.profile)) {
-        state.profile = state.profiles[0]?.profile || "";
-        if (state.profile) {
-          const res2 = await fetch(`/api/items?bucket=${state.bucket}&category=${state.category}&profile=${encodeURIComponent(state.profile)}`);
-          const payload2 = await res2.json();
-          state.items = payload2.items;
-        } else {
-          state.items = [];
-        }
-      } else {
-        state.items = payload.items;
-      }
-      if (state.idx >= state.items.length) state.idx = Math.max(0, state.items.length - 1);
-      render();
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 1900);
     }
 
-    function render() {
+    const savedSidebarW = Number(localStorage.getItem("curacao_sidebar_w"));
+    if (savedSidebarW >= 220 && savedSidebarW <= 800) {
+      document.documentElement.style.setProperty("--sidebar-w", `${savedSidebarW}px`);
+    }
+    const savedCaptionH = Number(localStorage.getItem("curacao_caption_h"));
+    if (savedCaptionH >= 48 && savedCaptionH <= 600) {
+      document.documentElement.style.setProperty("--caption-h", `${savedCaptionH}px`);
+    }
+
+    function bindSplitters() {
+      const sv = $("splitter-v");
+      sv.addEventListener("pointerdown", (e) => {
+        sv.classList.add("dragging");
+        sv.setPointerCapture(e.pointerId);
+        const onMove = (ev) => {
+          const w = Math.min(Math.max(220, ev.clientX), Math.min(800, window.innerWidth - 320));
+          document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
+          localStorage.setItem("curacao_sidebar_w", String(Math.round(w)));
+        };
+        const onUp = () => {
+          sv.classList.remove("dragging");
+          sv.removeEventListener("pointermove", onMove);
+          sv.removeEventListener("pointerup", onUp);
+        };
+        sv.addEventListener("pointermove", onMove);
+        sv.addEventListener("pointerup", onUp);
+      });
+
+      const sh = $("splitter-h");
+      sh.addEventListener("pointerdown", (e) => {
+        sh.classList.add("dragging");
+        sh.setPointerCapture(e.pointerId);
+        const startY = e.clientY;
+        const startH = $("caption").getBoundingClientRect().height;
+        const onMove = (ev) => {
+          const h = Math.min(Math.max(48, startH + (startY - ev.clientY)), Math.round(window.innerHeight * 0.6));
+          document.documentElement.style.setProperty("--caption-h", `${h}px`);
+          localStorage.setItem("curacao_caption_h", String(Math.round(h)));
+        };
+        const onUp = () => {
+          sh.classList.remove("dragging");
+          sh.removeEventListener("pointermove", onMove);
+          sh.removeEventListener("pointerup", onUp);
+        };
+        sh.addEventListener("pointermove", onMove);
+        sh.addEventListener("pointerup", onUp);
+      });
+    }
+
+    async function load(refresh = false, toastMsg = "") {
+      const qs = new URLSearchParams({ bucket: state.bucket, category: state.category, profile: state.profile });
+      if (refresh) qs.set("refresh", "1");
+      const res = await fetch(`/api/items?${qs}`);
+      const payload = await res.json();
+      state.profiles = payload.profiles || [];
+      state.bucketBytes = payload.bucket_bytes || 0;
+      state.profile = payload.selected_profile || "";
+      state.items = payload.items || [];
+      if (state.idx >= state.items.length) state.idx = Math.max(0, state.items.length - 1);
+      if (state.idx >= state.visibleLimit) state.visibleLimit = state.idx + PAGE_SIZE;
+      renderAll();
+      if (toastMsg) showToast(toastMsg);
+    }
+
+    function applyCaptionVisibility() {
+      const hasCaption = Boolean(state.currentCaption);
+      const toggleBtn = $("btn-toggle-caption");
+      const box = $("caption");
+      const sh = $("splitter-h");
+      toggleBtn.style.display = hasCaption ? "inline-block" : "none";
+      toggleBtn.innerHTML = `${state.captionHidden ? "Mostrar legenda" : "Esconder legenda"} <span class="kbd">L</span>`;
+      const show = hasCaption && !state.captionHidden;
+      box.style.display = show ? "block" : "none";
+      sh.style.display = show ? "block" : "none";
+    }
+
+    function renderItemsList() {
+      const shown = state.items.slice(0, state.visibleLimit);
+      let lastDate = "";
+      let html = shown.map((it, i) => {
+        const hdr = it.date !== lastDate ? `<div class="date-header">${esc(it.date)} · ${esc(it.category)}</div>` : "";
+        lastDate = it.date;
+        return `${hdr}<div class="media-item ${i === state.idx ? "selected" : ""}" data-idx="${i}">
+          <span class="media-name">${it.kind === "video" ? "▶ " : "🖼 "}${esc(it.filename)}</span>
+        </div>`;
+      }).join("");
+      const remaining = state.items.length - shown.length;
+      if (remaining > 0) {
+        html += `<button id="btn-load-more" class="small load-more">Mostrar mais (${remaining} restante(s))</button>`;
+      }
+      $("items").innerHTML = html || `<div class="empty" style="padding:12px">Fila vazia</div>`;
+      const moreBtn = $("btn-load-more");
+      if (moreBtn) {
+        moreBtn.onclick = () => {
+          state.visibleLimit += PAGE_SIZE;
+          renderItemsList();
+        };
+      }
+    }
+
+    function renderAll() {
+      const totalCount = state.profiles.reduce((acc, p) => acc + p.count, 0);
+      $("bucket-size").textContent = `${totalCount} arquivo(s) · ${fmtSize(state.bucketBytes)}`;
+      const emptyBtn = $("btn-empty-discarded");
+      emptyBtn.style.display = state.bucket === "discarded" && totalCount > 0 ? "block" : "none";
+      emptyBtn.textContent = `Esvaziar descartados (${fmtSize(state.bucketBytes)})`;
+
       $("profiles").innerHTML = state.profiles.map((p) =>
         `<div class="profile-item ${p.profile === state.profile ? "selected" : ""}" data-profile="${esc(p.profile)}">
           <span>${esc(p.profile)}</span><span class="badge">${p.count}</span>
         </div>`
       ).join("") || `<div class="empty" style="padding:12px">Sem itens</div>`;
 
-      let lastDate = "";
-      $("items").innerHTML = state.items.map((it, i) => {
-        const hdr = it.date !== lastDate ? `<div class="date-header">${esc(it.date)} · ${esc(it.category)}</div>` : "";
-        lastDate = it.date;
-        return `${hdr}<div class="media-item ${i === state.idx ? "selected" : ""}" data-idx="${i}">
-          <span class="media-name">${it.kind === "video" ? "▶ " : "🖼 "}${esc(it.filename)}</span>
-        </div>`;
-      }).join("") || `<div class="empty" style="padding:12px">Fila vazia</div>`;
-
+      renderItemsList();
       renderStage();
+      scrollSelectedIntoView();
+    }
+
+    function scrollSelectedIntoView() {
+      const el = $("items").querySelector(`.media-item[data-idx="${state.idx}"]`);
+      if (el) el.scrollIntoView({ block: "nearest" });
+    }
+
+    function selectIndex(newIdx) {
+      if (newIdx < 0 || newIdx >= state.items.length) return;
+      if (newIdx >= state.visibleLimit) {
+        state.visibleLimit = newIdx + PAGE_SIZE;
+        state.idx = newIdx;
+        renderItemsList();
+      } else {
+        const prev = $("items").querySelector(".media-item.selected");
+        if (prev) prev.classList.remove("selected");
+        state.idx = newIdx;
+        const curr = $("items").querySelector(`.media-item[data-idx="${state.idx}"]`);
+        if (curr) curr.classList.add("selected");
+      }
+      renderStage();
+      scrollSelectedIntoView();
+    }
+
+    async function loadCaption(it) {
+      if (!it || it.category !== "posts") {
+        state.currentCaption = "";
+        $("caption").textContent = "";
+        applyCaptionVisibility();
+        return;
+      }
+      const qs = new URLSearchParams({ bucket: it.bucket, relpath: it.relpath });
+      const res = await fetch(`/api/caption?${qs}`);
+      const payload = await res.json();
+      if (state.items[state.idx]?.relpath !== it.relpath) return;
+      state.currentCaption = payload.caption || "";
+      $("caption").textContent = state.currentCaption;
+      applyCaptionVisibility();
+    }
+
+    function applyVideoPrefsUi() {
+      $("btn-autoplay").classList.toggle("active", state.autoplay);
+      $("btn-autoplay").textContent = state.autoplay ? "Autoplay: ON" : "Autoplay: OFF";
+      $("btn-loop").classList.toggle("active", state.loop);
+      $("btn-loop").textContent = state.loop ? "Loop: ON" : "Loop: OFF";
+      $("sel-speed").value = String(state.speed);
+    }
+
+    function bindVideoElement(video) {
+      video.autoplay = state.autoplay;
+      video.loop = state.loop;
+      video.muted = state.muted;
+      video.volume = state.volume;
+      video.playbackRate = state.speed;
+      video.addEventListener("error", () => {
+        $("stage").innerHTML = `<div class="empty">Não deu para reproduzir este vídeo.<br>Aperte <strong>O</strong> para abrir na pasta.</div>`;
+      });
+      video.addEventListener("volumechange", () => {
+        state.muted = video.muted;
+        state.volume = video.volume;
+        localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
+        localStorage.setItem("curacao_video_volume", String(state.volume));
+      });
+      if (state.autoplay) {
+        video.play().catch(() => {});
+      }
     }
 
     function renderStage() {
@@ -143,71 +366,164 @@
       if (!it) {
         $("stage").innerHTML = `<div class="empty">Nenhum arquivo neste filtro.</div>`;
         $("meta").textContent = "0 itens";
+        state.currentCaption = "";
+        applyCaptionVisibility();
         return;
       }
       const url = `/media/${encodeURIComponent(it.bucket)}/${it.relpath.split("/").map(encodeURIComponent).join("/")}`;
-      $("stage").innerHTML = it.kind === "video"
-        ? `<video src="${url}" controls autoplay loop playsinline></video>`
-        : `<img src="${url}" alt="${esc(it.filename)}" />`;
+      if (it.kind === "video") {
+        $("stage").innerHTML = `<video src="${url}" controls preload="metadata" playsinline></video>`;
+        bindVideoElement($("stage").querySelector("video"));
+      } else {
+        $("stage").innerHTML = `<img src="${url}" alt="${esc(it.filename)}" />`;
+      }
       const mb = (it.size_bytes / (1024 * 1024)).toFixed(2);
       $("meta").innerHTML = `<strong>${esc(it.profile)}</strong> · ${esc(it.category)} · ${esc(it.date)} · ${mb} MB (${state.idx + 1}/${state.items.length})`;
+      loadCaption(it);
     }
 
     async function moveCurrent(toBucket) {
       const it = state.items[state.idx];
       if (!it || it.bucket === toBucket) return;
-      await fetch("/api/move", {
+      const res = await fetch("/api/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ from_bucket: it.bucket, relpath: it.relpath, to_bucket: toBucket }),
       });
-      await load();
+      if (!res.ok) { showToast("Erro ao mover arquivo"); return; }
+      const label = toBucket === "approved" ? "Aprovado ✓" : "Descartado";
+      await load(false, label);
     }
 
     async function undo() {
-      await fetch("/api/undo", { method: "POST" });
-      await load();
+      const res = await fetch("/api/undo", { method: "POST" });
+      const data = await res.json();
+      await load(false, data.undone ? "Desfeito" : "Nada para desfazer");
     }
+
+    async function revealCurrent() {
+      const it = state.items[state.idx];
+      if (!it) return;
+      const res = await fetch("/api/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bucket: it.bucket, relpath: it.relpath }),
+      });
+      showToast(res.ok ? "Aberto no Explorer" : "Não foi possível abrir pasta");
+    }
+
+    async function emptyDiscarded() {
+      const totalCount = state.profiles.reduce((acc, p) => acc + p.count, 0);
+      if (!confirm(`Apagar definitivamente ${totalCount} arquivo(s) em descartados/ (${fmtSize(state.bucketBytes)})?`)) return;
+      const res = await fetch("/api/empty-discarded", { method: "POST" });
+      const data = await res.json();
+      await load(false, `${data.deleted || 0} arquivo(s) removidos`);
+    }
+
+    function toggleCaption() {
+      if (!state.currentCaption) return;
+      state.captionHidden = !state.captionHidden;
+      localStorage.setItem("curacao_caption_hidden", state.captionHidden ? "1" : "0");
+      applyCaptionVisibility();
+    }
+
+    function toggleMute() {
+      state.muted = !state.muted;
+      localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
+      const video = $("stage").querySelector("video");
+      if (video) video.muted = state.muted;
+      showToast(state.muted ? "Mudo" : "Som ligado");
+    }
+
+    $("btn-autoplay").onclick = () => {
+      state.autoplay = !state.autoplay;
+      localStorage.setItem("curacao_autoplay", state.autoplay ? "1" : "0");
+      applyVideoPrefsUi();
+      showToast(state.autoplay ? "Autoplay ligado" : "Autoplay desligado");
+    };
+    $("btn-loop").onclick = () => {
+      state.loop = !state.loop;
+      localStorage.setItem("curacao_loop", state.loop ? "1" : "0");
+      const video = $("stage").querySelector("video");
+      if (video) video.loop = state.loop;
+      applyVideoPrefsUi();
+      showToast(state.loop ? "Loop ligado" : "Loop desligado");
+    };
+    $("sel-speed").onchange = (e) => {
+      state.speed = Number(e.target.value) || 1;
+      localStorage.setItem("curacao_video_speed", String(state.speed));
+      const video = $("stage").querySelector("video");
+      if (video) video.playbackRate = state.speed;
+      showToast(`Velocidade: ${state.speed}x`);
+    };
 
     $("bucket-tabs").addEventListener("click", (e) => {
       const b = e.target.closest("button")?.dataset.bucket;
       if (!b) return;
-      state.bucket = b; state.idx = 0;
+      state.bucket = b; state.idx = 0; state.visibleLimit = PAGE_SIZE;
       document.querySelectorAll("#bucket-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.bucket === b));
       load();
     });
     $("cat-tabs").addEventListener("click", (e) => {
       const c = e.target.closest("button")?.dataset.cat;
       if (!c) return;
-      state.category = c; state.idx = 0;
+      state.category = c; state.idx = 0; state.visibleLimit = PAGE_SIZE;
       document.querySelectorAll("#cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === c));
       load();
     });
     $("profiles").addEventListener("click", (e) => {
       const p = e.target.closest(".profile-item")?.dataset.profile;
       if (!p) return;
-      state.profile = p; state.idx = 0; load();
+      state.profile = p; state.idx = 0; state.visibleLimit = PAGE_SIZE; load();
     });
     $("items").addEventListener("click", (e) => {
       const i = e.target.closest(".media-item")?.dataset.idx;
       if (i === undefined) return;
-      state.idx = Number(i); render();
+      selectIndex(Number(i));
     });
-    $("btn-prev").onclick = () => { if (state.idx > 0) { state.idx--; render(); } };
-    $("btn-next").onclick = () => { if (state.idx < state.items.length - 1) { state.idx++; render(); } };
+    $("btn-prev").onclick = () => selectIndex(state.idx - 1);
+    $("btn-next").onclick = () => selectIndex(state.idx + 1);
     $("btn-approve").onclick = () => moveCurrent("approved");
     $("btn-discard").onclick = () => moveCurrent("discarded");
     $("btn-undo").onclick = undo;
+    $("btn-reveal").onclick = revealCurrent;
+    $("btn-refresh").onclick = () => load(true, "Lista atualizada");
+    $("btn-empty-discarded").onclick = emptyDiscarded;
+    $("btn-toggle-caption").onclick = toggleCaption;
 
     document.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "INPUT") return;
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       const k = e.key.toLowerCase();
       if (k === "a") moveCurrent("approved");
       else if (k === "d" || e.key === "Delete") moveCurrent("discarded");
       else if (k === "z") undo();
-      else if (e.key === "ArrowRight" || e.key === "ArrowDown") { if (state.idx < state.items.length - 1) { state.idx++; render(); } }
-      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { if (state.idx > 0) { state.idx--; render(); } }
+      else if (k === "l") toggleCaption();
+      else if (k === "m") toggleMute();
+      else if (k === "o") revealCurrent();
+      else if (e.key === " ") {
+        const video = $("stage").querySelector("video");
+        if (video) {
+          e.preventDefault();
+          video.paused ? video.play() : video.pause();
+        }
+      }
+      else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        if (e.shiftKey && e.key === "ArrowRight") {
+          const video = $("stage").querySelector("video");
+          if (video) { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5); return; }
+        }
+        selectIndex(state.idx + 1);
+      }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        if (e.shiftKey && e.key === "ArrowLeft") {
+          const video = $("stage").querySelector("video");
+          if (video) { video.currentTime = Math.max(0, video.currentTime - 5); return; }
+        }
+        selectIndex(state.idx - 1);
+      }
     });
+    applyVideoPrefsUi();
+    bindSplitters();
     load();
   </script>
 </body>

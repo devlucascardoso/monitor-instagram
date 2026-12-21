@@ -36,7 +36,9 @@ def test_get_ui_e_api_items(curation_url: tuple[str, Path]) -> None:
 
     payload = json.loads(urllib.request.urlopen(f"{base_url}/api/items?bucket=pending").read().decode("utf-8"))
     assert payload["profiles"] == [{"profile": "dav1app", "count": 1}]
+    assert payload["selected_profile"] == "dav1app"
     assert payload["items"][0]["filename"] == "clip.mp4"
+    assert payload["bucket_bytes"] == 10
 
 
 def test_media_range_e_protecao_404(curation_url: tuple[str, Path]) -> None:
@@ -80,3 +82,54 @@ def test_move_undo_e_json_invalido(curation_url: tuple[str, Path]) -> None:
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(bad_req)
     assert exc.value.code == 400
+
+
+def test_api_caption_e_empty_discarded(curation_url: tuple[str, Path]) -> None:
+    base_url, tmp_path = curation_url
+    post_dir = tmp_path / "downloads" / "alice" / "posts" / "2026-12-20"
+    post_dir.mkdir(parents=True, exist_ok=True)
+    (post_dir / "alice_posts_777_1.jpg").write_bytes(b"abc")
+    (post_dir / "alice_posts_777.json").write_text('{"caption": "Oi mundo"}', encoding="utf-8")
+
+    cap = json.loads(
+        urllib.request.urlopen(f"{base_url}/api/caption?bucket=pending&relpath=alice/posts/2026-12-20/alice_posts_777_1.jpg")
+        .read()
+        .decode("utf-8")
+    )
+    assert cap == {"caption": "Oi mundo"}
+
+    trash = tmp_path / "descartados" / "alice" / "stories" / "old.mp4"
+    trash.parent.mkdir(parents=True, exist_ok=True)
+    trash.write_bytes(b"12345")
+    empty_req = urllib.request.Request(f"{base_url}/api/empty-discarded", method="POST")
+    res = json.loads(urllib.request.urlopen(empty_req).read().decode("utf-8"))
+    assert res == {"deleted": 1, "freed_bytes": 5}
+    assert not trash.exists()
+
+
+def test_api_reveal_usa_callback_injetado(tmp_path: Path) -> None:
+    media = tmp_path / "downloads" / "alice" / "stories" / "2026-12-20" / "clip.mp4"
+    media.parent.mkdir(parents=True, exist_ok=True)
+    media.write_bytes(b"123")
+    calls: list[tuple[str, str]] = []
+
+    def fake_reveal(bucket: str, relpath: str) -> Path:
+        calls.append((bucket, relpath))
+        return media
+
+    server = create_curation_server(tmp_path, port=0, reveal_fn=fake_reveal)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/reveal",
+            data=json.dumps({"bucket": "pending", "relpath": "alice/stories/2026-12-20/clip.mp4"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        res = json.loads(urllib.request.urlopen(req).read().decode("utf-8"))
+        assert res == {"revealed": str(media)}
+        assert calls == [("pending", "alice/stories/2026-12-20/clip.mp4")]
+    finally:
+        server.shutdown()
+        server.server_close()
