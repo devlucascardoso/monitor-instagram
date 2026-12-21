@@ -32,6 +32,10 @@ desenvolvimento_local/
 !.env.example
 config.json
 
+# Local notes / agent instructions
+feature_plan.md
+AGENTS.md
+
 # OS/editor noise
 Thumbs.db
 .DS_Store

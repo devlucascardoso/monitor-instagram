@@ -8,17 +8,17 @@
   },
   "profiles": [
     {
-      "username": "ocriptomestre",
+      "username": "example_user_1",
       "stories": true,
       "posts": false
     },
     {
-      "username": "elidiosegundo",
+      "username": "example_user_2",
       "stories": true,
       "posts": false
     },
     {
-      "username": "bruno_perini",
+      "username": "example_user_3",
       "stories": false,
       "posts": true
     }

@@ -1,14 +1,14 @@
 # ✨Never Miss Instagram Stories Again!
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Cross-platform Runtime](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-green.svg)](https://github.com/devlucascardoso/monitor-instagram)
 
 > 🇧🇷 [Leia em Português](README.pt-BR.md)
 
 **Never miss another story from your favorite influencer.** Automate anonymous and secure downloads directly to your computer — with deduplication, retries, reports, and optional Telegram/SMTP alerts.
 
-⚠️ **Important Warning:** This tool uses third-party services (instasaved, anonyig) that are not official Instagram APIs. Use at your own risk. It may violate Instagram's Terms of Service. We are not responsible for any account bans or issues. Proceed with caution!
+⚠️ **Important Warning:** This tool uses third-party services (anonyig, storynavigation, sssinstagram, instasaved) that are not official Instagram APIs. Use at your own risk. It may violate Instagram's Terms of Service. We are not responsible for any account bans or issues. Proceed with caution!
 
 ✅ **Privacy & local-first:** No Instagram login required (anonymous download via third-party providers). We do not store personal data or credentials. Everything runs locally and downloaded media stays on your machine. **Public profiles only** (for now).
 
@@ -16,11 +16,11 @@
 
 ### 1. Install
 
-You need Python 3.12+ and PowerShell (Windows) or cron (Linux/macOS).
+You need Python 3.11+ and PowerShell (Windows) or cron (Linux/macOS).
 
 ```bash
 # Create virtual environment
-git clone https://github.com/your-repo/monitor-instagram.git
+git clone https://github.com/devlucascardoso/monitor-instagram.git
 cd monitor-instagram
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .\.venv\Scripts\Activate.ps1
@@ -117,6 +117,7 @@ python -m monitor_instagram.cli run --config config.json
 ## Features ✨
 
 - **Posts MVP**: Optionally downloads recent profile posts via AnonyIG.
+- **Media Curation UI**: Local Split-View web panel to review, approve, or discard downloaded stories and posts.
 - 📥 **Automatic Downloads**: Grabs new stories instantly.
 - 🔄 **Deduplication**: No duplicates, ever.
 - 📊 **Reports & Logs**: Detailed run summaries.
@@ -149,6 +150,15 @@ Copy `.env` and fill Telegram variables. You can also enable **individual alerts
 
 ```bash
 cp examples/.env.example .env
+```
+
+### 4) Local Media Curation UI
+
+Open the local Split-View curation panel to triage downloaded stories and posts:
+
+```bash
+python scripts/curar_midia.py
+# Optional: --port 8765 --no-browser
 ```
 
 ## Advanced Docs 📖

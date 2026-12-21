@@ -7,7 +7,7 @@ name = "monitor-instagram"
 version = "0.1.0"
 description = "Automacao focada em nao perder stories de perfis selecionados do Instagram."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
     {name = "devlucascardoso"},
@@ -22,6 +22,7 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
     "Topic :: Multimedia :: Video",
@@ -36,7 +37,7 @@ dependencies = [
 Homepage = "https://github.com/devlucascardoso/monitor-instagram"
 Repository = "https://github.com/devlucascardoso/monitor-instagram"
 Issues = "https://github.com/devlucascardoso/monitor-instagram/issues"
-Changelog = "https://github.com/devlucascardoso/monitor-instagram/blob/main/docs/ARCHITECTURE.md"
+Changelog = "https://github.com/devlucascardoso/monitor-instagram/blob/main/docs/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
@@ -48,8 +49,11 @@ dev = [
 monitor-instagram = "monitor_instagram.cli:cli"
 
 [tool.setuptools]
-package-dir = {"monitor_instagram" = "src/monitor_instagram"}
-packages = ["monitor_instagram"]
+package-dir = {"" = "src"}
+packages = ["monitor_instagram", "monitor_instagram.extractors"]
+
+[tool.setuptools.package-data]
+monitor_instagram = ["curation_ui.html"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

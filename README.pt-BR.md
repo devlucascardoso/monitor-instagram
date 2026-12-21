@@ -1,14 +1,14 @@
 # ✨Nunca mais perca Stories do Instagram!
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Cross-platform Runtime](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-green.svg)](https://github.com/devlucascardoso/monitor-instagram)
 
 > 🇺🇸 [Read in English](README.md)
 
 **Nunca perca outro story do seu influencer favorito.** Automatize downloads anonimos e seguros direto para o seu computador — com deduplicacao, retries, relatorios e alertas opcionais via Telegram/SMTP.
 
-⚠️ **Aviso importante:** Esta ferramenta usa servicos de terceiros (instasaved, anonyig) que nao sao APIs oficiais do Instagram. Use por sua conta e risco. Isso pode violar os Termos de Uso do Instagram. Nao nos responsabilizamos por banimentos ou problemas. Use com cuidado!
+⚠️ **Aviso importante:** Esta ferramenta usa servicos de terceiros (anonyig, storynavigation, sssinstagram, instasaved) que nao sao APIs oficiais do Instagram. Use por sua conta e risco. Isso pode violar os Termos de Uso do Instagram. Nao nos responsabilizamos por banimentos ou problemas. Use com cuidado!
 
 ✅ **Privacidade & local-first:** Nao precisa de login no Instagram (download anonimo via providers de terceiros). Nao armazenamos credenciais nem dados pessoais. Tudo roda localmente e as midias baixadas ficam no seu computador. **Apenas perfis publicos** (por enquanto).
 
@@ -16,11 +16,11 @@
 
 ### 1. Instalar
 
-Voce precisa de Python 3.12+ e PowerShell (Windows) ou cron (Linux/macOS).
+Voce precisa de Python 3.11+ e PowerShell (Windows) ou cron (Linux/macOS).
 
 ```bash
 # Create virtual environment
-git clone https://github.com/your-repo/monitor-instagram.git
+git clone https://github.com/devlucascardoso/monitor-instagram.git
 cd monitor-instagram
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .\.venv\Scripts\Activate.ps1
@@ -44,6 +44,47 @@ Exemplo de perfis:
   "profiles": ["cristiano", "leomessi", "neymarjr", "k.mbappe"],
   "categories": ["stories"]
 }
+```
+
+MVP opcional de posts recentes:
+
+```json
+{
+  "profiles": ["fallback_profile"],
+  "categories": ["stories", "posts"],
+  "category_profiles": {
+    "stories": ["cristiano", "leomessi"],
+    "posts": "all"
+  },
+  "posts": {
+    "enabled": true,
+    "lookback_days": 3,
+    "max_pages": 1,
+    "max_items_per_profile": 30
+  }
+}
+```
+
+Formato recomendado (config v2):
+
+```json
+{
+  "version": 2,
+  "profiles": [
+    {"username": "cristiano", "stories": true, "posts": true},
+    {"username": "leomessi", "stories": true, "posts": false}
+  ],
+  "posts": {
+    "lookback_days": 3,
+    "max_items_per_profile": 30
+  }
+}
+```
+
+Migre uma configuracao existente com:
+
+```bash
+monitor-instagram config migrate --input config.json --output config.v2.json
 ```
 
 Opcional: configure alertas (Telegram, email) no arquivo `.env`:
@@ -73,6 +114,8 @@ python -m monitor_instagram.cli run --config config.json
 
 ## Features ✨
 
+- **Posts MVP**: baixa opcionalmente posts recentes do perfil via AnonyIG.
+- **UI de Curadoria de Midia**: painel web local Split-View para revisar, aprovar ou descartar stories e posts baixados.
 - 📥 **Downloads automaticos**: baixa novos stories automaticamente.
 - 🔄 **Deduplicacao**: sem duplicatas.
 - 📊 **Relatorios & logs**: resumos detalhados por execucao.
@@ -105,6 +148,15 @@ Copie o `.env` e preencha as variaveis do Telegram. Voce tambem pode habilitar *
 
 ```bash
 cp examples/.env.example .env
+```
+
+### 4) UI local de curadoria de midia
+
+Abra o painel local Split-View para fazer a triagem de stories e posts baixados:
+
+```bash
+python scripts/curar_midia.py
+# Opcional: --port 8765 --no-browser
 ```
 
 ## Documentacao avancada 📖
