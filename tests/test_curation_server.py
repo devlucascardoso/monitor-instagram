@@ -133,3 +133,39 @@ def test_api_reveal_usa_callback_injetado(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_post_bloqueia_origem_externa_e_aceita_local(curation_url: tuple[str, Path]) -> None:
+    base_url, tmp_path = curation_url
+    trash = tmp_path / "descartados" / "alice" / "stories" / "keep.mp4"
+    trash.parent.mkdir(parents=True, exist_ok=True)
+    trash.write_bytes(b"12345")
+
+    evil_req = urllib.request.Request(
+        f"{base_url}/api/empty-discarded",
+        headers={"Origin": "https://evil.example"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(evil_req)
+    assert exc.value.code == 403
+    assert trash.exists()
+
+    cross_site_req = urllib.request.Request(
+        f"{base_url}/api/empty-discarded",
+        headers={"Sec-Fetch-Site": "cross-site"},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(cross_site_req)
+    assert exc.value.code == 403
+    assert trash.exists()
+
+    local_req = urllib.request.Request(
+        f"{base_url}/api/empty-discarded",
+        headers={"Origin": base_url},
+        method="POST",
+    )
+    res = json.loads(urllib.request.urlopen(local_req).read().decode("utf-8"))
+    assert res == {"deleted": 1, "freed_bytes": 5}
+    assert not trash.exists()

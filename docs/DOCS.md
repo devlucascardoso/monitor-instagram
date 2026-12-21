@@ -4,7 +4,7 @@ This document contains detailed technical information, setup, and usage guides f
 
 ## How It Works (Overview)
 
-1. Extracts stories using configured providers (`instasaved`, `anonyig`).
+1. Extracts stories using configured providers (`anonyig`, `storynavigation`, `sssinstagram`, `instasaved`).
 2. Optionally extracts recent profile posts via AnonyIG when `posts.enabled=true`.
 3. Deduplicates via stable fingerprint + persisted state in `state/*_stories_seen.json` and `state/*_posts_seen.json`.
 4. Downloads only new media.
@@ -14,7 +14,7 @@ This document contains detailed technical information, setup, and usage guides f
 ## Requirements
 
 - **Windows** + PowerShell (scheduling and operational wrapper)
-- Python 3.12+ (recommended)
+- Python 3.11+ (recommended)
 - Dependencies in `requirements.txt`
 
 > **Note:** The Python runtime (`main.py`, `cli.py`, `status.py`) is cross-platform. The PowerShell wrapper scripts (`run_stories_job.ps1`, `register_stories_task.ps1`) are Windows-only. On Linux/macOS, you can run the Python runtime directly or use cron for scheduling.
@@ -68,8 +68,8 @@ It keeps each profile and its download choices in one place:
     "language": "pt-BR"
   },
   "profiles": [
-    {"username": "ocriptomestre", "stories": true, "posts": false},
-    {"username": "bruno_perini", "stories": false, "posts": true}
+    {"username": "example_user_1", "stories": true, "posts": false},
+    {"username": "example_user_2", "stories": false, "posts": true}
   ],
   "schedule": {
     "stories": {"enabled": true, "frequency": "hourly", "interval_hours": 1},
@@ -95,7 +95,7 @@ Use `category_profiles` when each content type should monitor a different profil
   "profiles": ["fallback_profile"],
   "categories": ["stories", "posts"],
   "category_profiles": {
-    "stories": ["ocriptomestre", "elidiosegundo"],
+    "stories": ["example_user_1", "example_user_2"],
     "posts": "all"
   },
   "posts": {
@@ -157,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task
 2. **Optional variables (`.env`):**
 
 ```powershell
-Copy-Item .\.examples\.env.example .\.env
+Copy-Item .\examples\.env.example .\.env
 ```
 
 Fill in only what you use:
@@ -177,26 +177,26 @@ python instagram_downloader.py
 Via wrapper (recommended for operations):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\run_stories_job.ps1
 ```
 
 Run without showing a console window (background; logs still go to `runs/job_logs`):
 
 ```powershell
-wscript ..\scripts\windows\run_stories_job_silent.vbs
+wscript .\scripts\windows\run_stories_job_silent.vbs
 ```
 
 Continuous loop (optional "ghosting" mode, runs repeatedly):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\run_stories_job_loop.ps1 -IntervalSeconds 1800 -WrapperArgs @("-EnvFile",".env")
 ```
 
 Quick status check (no need to open logs):
 
 ```powershell
-python -m instagram_downloader status
-python -m instagram_downloader status --json
+python -m monitor_instagram status
+python -m monitor_instagram status --json
 ```
 
 ### Key Parameters (`run_stories_job.ps1`)
@@ -215,19 +215,19 @@ Scheduled tasks created by the wrapper use `-WindowStyle Hidden`, so runs do not
 Register task 2x/day (default: 10:00 and 22:00) + logon:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -Force
 ```
 
 Register hourly task (e.g. every 1h) + logon:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -Schedule Hourly -HourlyIntervalHours 1 -Force
 ```
 
 Register without logon trigger:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\register_stories_task.ps1 -AddLogonTrigger:$false -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\register_stories_task.ps1 -AddLogonTrigger:$false -Force
 ```
 
 ### Key Parameters (`register_stories_task.ps1`)
@@ -314,7 +314,7 @@ Digests:
 - Custom example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ..\scripts\windows\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\run_stories_job.ps1 -MaxAttempts 4 -BackoffSeconds 20,60,120
 ```
 
 ## Project Structure

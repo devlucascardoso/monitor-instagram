@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          disallowed_files=(config.json .env)
+          disallowed_files=(config.json .env feature_plan.md AGENTS.md)
           for file in "${disallowed_files[@]}"; do
             if git ls-files --error-unmatch "$file" >/dev/null 2>&1; then
               echo "ERROR: '$file' is tracked by git. Use example files only."

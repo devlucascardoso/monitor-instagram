@@ -23,8 +23,8 @@ playwright install chromium
 3. **Create local config:**
 
 ```powershell
-Copy-Item .\config.example.json .\config.json
-Copy-Item .\.env.example .\.env
+Copy-Item .\examples\config.example.json .\config.json
+Copy-Item .\examples\.env.example .\.env
 ```
 
 ## Running Tests
@@ -77,4 +77,4 @@ fix: handle BOM in config.json loading
 
 ## Project Structure
 
-See the [README](README.md#project-structure) for an overview of key files and their purposes. Internal design decisions are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+See the [README](../README.md) for an overview of key files and their purposes. Internal design decisions are documented in [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).

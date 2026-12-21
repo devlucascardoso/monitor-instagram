@@ -54,7 +54,19 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
+    def _is_same_origin_post(self) -> bool:
+        if self.headers.get("Sec-Fetch-Site", "").strip().lower() == "cross-site":
+            return False
+        origin = self.headers.get("Origin", "").strip().rstrip("/").lower()
+        if not origin:
+            return True
+        port = self.server.server_port
+        return origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
     def do_POST(self) -> None:
+        if not self._is_same_origin_post():
+            self._send_json({"error": "forbidden origin"}, HTTPStatus.FORBIDDEN)
+            return
         parsed = urlparse(self.path)
         if parsed.path == "/api/move":
             self._handle_move()
