@@ -114,8 +114,9 @@ python -m monitor_instagram.cli run --config config.json
 
 ## Features ✨
 
-- **Posts MVP**: baixa opcionalmente posts recentes do perfil via AnonyIG.
-- **UI de Curadoria de Midia**: painel web local Split-View para revisar, aprovar ou descartar stories e posts baixados.
+- **Stories, Posts, Reels e Destaques**: fallback multi-provider (`storynavigation`, `sssinstagram`, `anonyig`, `instasaved`) com estado isolado por categoria e metadados em JSON.
+- **Painel Web Local**: interface de 3 abas (`scripts/curar_midia.py`) com **Biblioteca** (curadoria Split-View), **Diagnóstico** (disponibilidade dos providers e erros recentes) e **Perfis / Config v2**.
+- **Saúde e Status dos Providers**: `monitor-instagram status` exibe os totais de `stories`, `posts`, `reels` e `highlights` e o percentual de disponibilidade de cada provider.
 - 📥 **Downloads automaticos**: baixa novos stories automaticamente.
 - 🔄 **Deduplicacao**: sem duplicatas.
 - 📊 **Relatorios & logs**: resumos detalhados por execucao.
@@ -150,9 +151,9 @@ Copie o `.env` e preencha as variaveis do Telegram. Voce tambem pode habilitar *
 cp examples/.env.example .env
 ```
 
-### 4) UI local de curadoria de midia
+### 4) Painel Web Local (Biblioteca, Diagnóstico e Perfis)
 
-Abra o painel local Split-View para fazer a triagem de stories e posts baixados:
+Abra o painel local para fazer a triagem das mídias baixadas, acompanhar a disponibilidade dos providers e editar perfis no Config v2 (`stories`, `posts`, `reels`, `highlights`):
 
 ```bash
 python scripts/curar_midia.py

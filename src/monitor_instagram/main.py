@@ -18,10 +18,21 @@ from .extractors.diagnostics import format_provider_exception
 from .extractors.instasaved import extract_items_instasaved_stories_api
 from .extractors.sssinstagram import extract_items_sssinstagram_stories_playwright
 from .extractors.storynavigation import extract_items_storynavigation_stories_api
+from .highlights import HIGHLIGHTS_CATEGORY
+from .highlights_runtime import process_highlights_profile
 from .posts import POSTS_CATEGORY
 from .posts_runtime import process_posts_profile
 from .provider_circuit import ProviderCircuitState
-from .reporting import LOGGER, PostsProfileRunStats, ProfileRunStats, build_story_item_trace
+from .reels import REELS_CATEGORY
+from .reels_runtime import process_reels_profile
+from .reporting import (
+    HighlightsProfileRunStats,
+    LOGGER,
+    PostsProfileRunStats,
+    ProfileRunStats,
+    ReelsProfileRunStats,
+    build_story_item_trace,
+)
 from .reporting import configure_logging, utc_now_iso, write_run_report
 from .state_store import exclusive_lock, load_seen_keys, save_seen_keys
 from .story_policy import classify_story_item_acceptance
@@ -115,6 +126,30 @@ def _should_process_posts(cfg: dict) -> bool:
         return False
     if not bool(posts_cfg.get("enabled", False)):
         LOGGER.warning("Categoria '%s' configurada, mas posts.enabled=false; posts ignorados.", POSTS_CATEGORY)
+        return False
+    return True
+
+
+def _should_process_reels(cfg: dict) -> bool:
+    categories = cfg.get("categories", [])
+    reels_cfg = cfg.get("reels", {})
+    if REELS_CATEGORY not in categories:
+        return False
+    if not bool(reels_cfg.get("enabled", False)):
+        LOGGER.warning("Categoria '%s' configurada, mas reels.enabled=false; reels ignorados.", REELS_CATEGORY)
+        return False
+    return True
+
+
+def _should_process_highlights(cfg: dict) -> bool:
+    categories = cfg.get("categories", [])
+    highlights_cfg = cfg.get("highlights", {})
+    if HIGHLIGHTS_CATEGORY not in categories:
+        return False
+    if not bool(highlights_cfg.get("enabled", False)):
+        LOGGER.warning(
+            "Categoria '%s' configurada, mas highlights.enabled=false; highlights ignorados.", HIGHLIGHTS_CATEGORY
+        )
         return False
     return True
 
@@ -388,6 +423,8 @@ def _build_run_report(
     posts_profile_stats: List[PostsProfileRunStats],
     providers: List[str],
     log_file: Path | str,
+    reels_profile_stats: List[ReelsProfileRunStats] | None = None,
+    highlights_profile_stats: List[HighlightsProfileRunStats] | None = None,
 ) -> dict:
     """Assemble the run report dict from aggregated profile stats."""
     total_extracted = sum(item.extracted for item in profile_stats)
@@ -415,7 +452,40 @@ def _build_run_report(
     }
     if posts_profile_stats:
         report["posts"] = _build_posts_report_block(posts_profile_stats)
+    if reels_profile_stats:
+        report["reels"] = _build_reels_report_block(reels_profile_stats)
+    if highlights_profile_stats:
+        report["highlights"] = _build_highlights_report_block(highlights_profile_stats)
     return report
+
+
+def _build_highlights_report_block(profile_stats: List[HighlightsProfileRunStats]) -> dict:
+    return {
+        "profiles": [asdict(item) for item in profile_stats],
+        "totals": {
+            "profiles": len(profile_stats),
+            "extracted": sum(item.extracted for item in profile_stats),
+            "downloaded_albums": sum(item.downloaded_albums for item in profile_stats),
+            "downloaded_media": sum(item.downloaded_media for item in profile_stats),
+            "skipped_seen": sum(item.skipped_seen for item in profile_stats),
+            "failed_downloads": sum(item.failed_downloads for item in profile_stats),
+        },
+        "provider_statuses": [item.provider_statuses for item in profile_stats],
+    }
+
+
+def _build_reels_report_block(profile_stats: List[ReelsProfileRunStats]) -> dict:
+    return {
+        "profiles": [asdict(item) for item in profile_stats],
+        "totals": {
+            "profiles": len(profile_stats),
+            "extracted": sum(item.extracted for item in profile_stats),
+            "downloaded_reels": sum(item.downloaded_reels for item in profile_stats),
+            "skipped_seen": sum(item.skipped_seen for item in profile_stats),
+            "failed_downloads": sum(item.failed_downloads for item in profile_stats),
+        },
+        "provider_statuses": [item.provider_statuses for item in profile_stats],
+    }
 
 
 def _build_posts_report_block(profile_stats: List[PostsProfileRunStats]) -> dict:
@@ -477,8 +547,12 @@ def main(config_path: str = "config.json") -> int:
     configured_categories = cfg["categories"]
     process_stories = MISSION_CATEGORY in configured_categories
     process_posts = _should_process_posts(cfg)
+    process_reels = _should_process_reels(cfg)
+    process_highlights = _should_process_highlights(cfg)
     story_profiles = _profiles_for_category(cfg, MISSION_CATEGORY) if process_stories else []
     post_profiles = _profiles_for_category(cfg, POSTS_CATEGORY) if process_posts else []
+    reel_profiles = _profiles_for_category(cfg, REELS_CATEGORY) if process_reels else []
+    highlight_profiles = _profiles_for_category(cfg, HIGHLIGHTS_CATEGORY) if process_highlights else []
 
     timeout_ms = int(cfg["timeouts"].get("page_load_ms", 30000))
     download_timeout_s = max(5, int(cfg["timeouts"].get("download_ms", 30000) / 1000))
@@ -496,6 +570,8 @@ def main(config_path: str = "config.json") -> int:
     run_started = utc_now_iso()
     profile_stats: List[ProfileRunStats] = []
     posts_profile_stats: List[PostsProfileRunStats] = []
+    reels_profile_stats: List[ReelsProfileRunStats] = []
+    highlights_profile_stats: List[HighlightsProfileRunStats] = []
     circuit_threshold = int(cfg["operational"].get("provider_circuit_failure_threshold", 3))
     provider_circuit = ProviderCircuitState(threshold=circuit_threshold, circuit_providers={"instasaved"})
 
@@ -541,6 +617,59 @@ def main(config_path: str = "config.json") -> int:
                 )
                 posts_profile_stats.append(post_stats)
                 _log_posts_profile_stats(post_stats)
+            for username in reel_profiles:
+                clean_username = _sanitize_username(username)
+                if not clean_username:
+                    LOGGER.error("Username invalido no config: %r", username)
+                    continue
+                reel_stats = process_reels_profile(
+                    username=username,
+                    cfg=cfg,
+                    state_dir=state_dir,
+                    output_dir=output_dir,
+                    timeout_ms=timeout_ms,
+                    download_timeout_s=download_timeout_s,
+                    download_retries=download_retries,
+                    download_file=download_file,
+                )
+                reels_profile_stats.append(reel_stats)
+                LOGGER.info(
+                    "%s | %s: status=%s extraidos=%s baixados=%s skipped=%s falhas=%s",
+                    reel_stats.username,
+                    REELS_CATEGORY,
+                    reel_stats.profile_status,
+                    reel_stats.extracted,
+                    reel_stats.downloaded_reels,
+                    reel_stats.skipped_seen,
+                    reel_stats.failed_downloads,
+                )
+            for username in highlight_profiles:
+                clean_username = _sanitize_username(username)
+                if not clean_username:
+                    LOGGER.error("Username invalido no config: %r", username)
+                    continue
+                hl_stats = process_highlights_profile(
+                    username=username,
+                    cfg=cfg,
+                    state_dir=state_dir,
+                    output_dir=output_dir,
+                    timeout_ms=timeout_ms,
+                    download_timeout_s=download_timeout_s,
+                    download_retries=download_retries,
+                    download_file=download_file,
+                )
+                highlights_profile_stats.append(hl_stats)
+                LOGGER.info(
+                    "%s | %s: status=%s extraidos=%s albuns=%s midias=%s skipped=%s falhas=%s",
+                    hl_stats.username,
+                    HIGHLIGHTS_CATEGORY,
+                    hl_stats.profile_status,
+                    hl_stats.extracted,
+                    hl_stats.downloaded_albums,
+                    hl_stats.downloaded_media,
+                    hl_stats.skipped_seen,
+                    hl_stats.failed_downloads,
+                )
     except RuntimeError as exc:
         LOGGER.error("Execucao abortada: %s", exc)
         return 2
@@ -552,6 +681,8 @@ def main(config_path: str = "config.json") -> int:
         run_finished=run_finished,
         profile_stats=profile_stats,
         posts_profile_stats=posts_profile_stats,
+        reels_profile_stats=reels_profile_stats,
+        highlights_profile_stats=highlights_profile_stats,
         providers=providers,
         log_file=log_file,
     )
@@ -561,18 +692,46 @@ def main(config_path: str = "config.json") -> int:
     total_skipped = report["totals"]["skipped_seen"]
     total_failed = report["totals"]["failed_downloads"]
     posts_totals = report.get("posts", {}).get("totals", {})
-    all_extracted = total_extracted + int(posts_totals.get("extracted", 0) or 0)
+    reels_totals = report.get("reels", {}).get("totals", {})
+    highlights_totals = report.get("highlights", {}).get("totals", {})
+    all_extracted = (
+        total_extracted
+        + int(posts_totals.get("extracted", 0) or 0)
+        + int(reels_totals.get("extracted", 0) or 0)
+        + int(highlights_totals.get("extracted", 0) or 0)
+    )
+
+    all_downloaded = (
+        total_downloaded
+        + int(posts_totals.get("downloaded_media", 0) or 0)
+        + int(reels_totals.get("downloaded_reels", 0) or 0)
+        + int(highlights_totals.get("downloaded_media", 0) or 0)
+    )
+    all_skipped = (
+        total_skipped
+        + int(posts_totals.get("skipped_seen", 0) or 0)
+        + int(reels_totals.get("skipped_seen", 0) or 0)
+        + int(highlights_totals.get("skipped_seen", 0) or 0)
+    )
+    all_failed = (
+        total_failed
+        + int(posts_totals.get("failed_downloads", 0) or 0)
+        + int(reels_totals.get("failed_downloads", 0) or 0)
+        + int(highlights_totals.get("failed_downloads", 0) or 0)
+    )
 
     report_path = write_run_report(Path(cfg["log_dir"]), report)
     if all_extracted == 0 and cfg["profiles"]:
         LOGGER.warning("Nenhuma midia extraida nesta execucao. Verifique provedores/rede.")
 
     LOGGER.info(
-        "Processo finalizado. extraidos=%s novos=%s skipped=%s falhas=%s report=%s",
+        "Processo finalizado. extraidos=%s novos=%s skipped=%s falhas=%s (stories=%s/%s) report=%s",
+        all_extracted,
+        all_downloaded,
+        all_skipped,
+        all_failed,
         total_extracted,
         total_downloaded,
-        total_skipped,
-        total_failed,
         report_path,
     )
 

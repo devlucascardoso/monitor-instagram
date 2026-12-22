@@ -8,7 +8,7 @@ from pathlib import Path
 from .main import main
 from .status import build_status_snapshot, render_status_text
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:

@@ -150,7 +150,7 @@ def test_process_posts_profile_retries_zero_byte_existing_file(tmp_path: Path, m
 
 
 def test_ensure_posts_free_space_rejects_low_disk(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(posts_runtime.shutil, "disk_usage", lambda _path: SimpleNamespace(free=1))
+    monkeypatch.setattr("monitor_instagram.download.shutil.disk_usage", lambda _path: SimpleNamespace(free=1))
 
     with pytest.raises(RuntimeError, match="Expected at least"):
         posts_runtime.ensure_posts_free_space(tmp_path / "downloads", {"max_items_per_profile": 10})

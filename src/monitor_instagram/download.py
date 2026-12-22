@@ -1,6 +1,8 @@
 import os
 import re
+import shutil
 import time
+from pathlib import Path
 from typing import List, Optional
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -176,3 +178,45 @@ def download_file(url: str, folder: str, filename: str, timeout_s: int = 30, ret
         return False
     finally:
         session.close()
+
+
+def ensure_batch_free_space(output_dir: Path, max_items: object, *, setting_name: str) -> None:
+    """Fail early when the configured batch may exceed available disk space."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if isinstance(max_items, bool) or not isinstance(max_items, int):
+        raise ValueError(f"{setting_name} invalido: {max_items!r}. Esperado inteiro")
+    required_bytes = max(50 * 1024 * 1024, max_items * 5 * 1024 * 1024)
+    free_bytes = shutil.disk_usage(output_dir).free
+    if free_bytes < required_bytes:
+        raise RuntimeError(f"free disk space invalid: {free_bytes!r}. Expected at least {required_bytes} bytes")
+
+
+def has_complete_media_file(path: Path, min_bytes: int = 1024) -> bool:
+    """Return True when path exists and meets the minimum valid media size."""
+    try:
+        return path.is_file() and path.stat().st_size >= min_bytes
+    except OSError:
+        return False
+
+
+def remove_incomplete_media_file(path: Path, min_bytes: int = 1024) -> None:
+    """Remove a partial download smaller than min_bytes if present."""
+    try:
+        if path.is_file() and path.stat().st_size < min_bytes:
+            path.unlink()
+    except OSError:
+        return
+
+
+def classify_provider_error(error: str) -> str:
+    """Map a provider error string to a normalized status token."""
+    err_lc = error.lower()
+    if "not_found" in err_lc or "not found" in err_lc:
+        return "not_found"
+    if "timeout" in err_lc or "timed out" in err_lc:
+        return "timeout"
+    if "empty_unverified" in err_lc:
+        return "empty_unverified"
+    if "blocked" in err_lc or "captcha" in err_lc or "422" in err_lc or "429" in err_lc or "403" in err_lc:
+        return "blocked"
+    return "provider_error"

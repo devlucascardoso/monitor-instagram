@@ -24,6 +24,8 @@ def test_sanitize_username_handles_at_spaces_and_url():
     assert common._sanitize_username(" @Some User ") == "SomeUser"
     assert common._sanitize_username("instagram.com/someone/") == "someone"
     assert common._sanitize_username("https://instagram.com/a/b/c/") == "c"
+    assert common._sanitize_username("../../evil") == ""
+    assert common._sanitize_username("..") == ""
 
 
 def test_extract_csrf_token_parses_meta_tag():

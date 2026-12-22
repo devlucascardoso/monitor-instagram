@@ -1,0 +1,35 @@
+{
+  "result": {
+    "edges": [
+      {
+        "node": {
+          "id": "reel_101",
+          "shortcode": "REEL_ABC123",
+          "is_video": true,
+          "video_url": "https://cdn.example.com/videos/reel_101.mp4",
+          "taken_at_timestamp": 1766232000,
+          "caption": "Primeiro reel de teste",
+          "owner": {"username": "alice"},
+          "coauthor_producers": [{"username": "bob"}]
+        }
+      },
+      {
+        "node": {
+          "id": "reel_no_date",
+          "shortcode": "REEL_NODATE",
+          "is_video": true,
+          "video_url": "https://cdn.example.com/videos/reel_no_date.mp4",
+          "caption": "Sem data"
+        }
+      },
+      {
+        "node": {
+          "id": "reel_no_url",
+          "shortcode": "REEL_NOURL",
+          "is_video": true,
+          "taken_at_timestamp": 1766232000
+        }
+      }
+    ]
+  }
+}

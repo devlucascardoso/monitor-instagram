@@ -11,7 +11,7 @@ from pathlib import Path
 
 MEDIA_EXTENSIONS = frozenset({".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp"})
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".webm"})
-VALID_CATEGORIES = frozenset({"stories", "posts"})
+VALID_CATEGORIES = frozenset({"stories", "posts", "reels", "highlights"})
 BUCKET_DIRS = {"pending": "downloads", "approved": "aprovados", "discarded": "descartados"}
 
 
@@ -186,25 +186,37 @@ class CurationStore:
         return removed, freed
 
     def read_caption(self, bucket: str, relpath: str) -> str:
-        """Lê a legenda (caption) do JSON de metadados de um post, ou '' se não existir."""
+        """Lê a legenda (caption) do JSON de metadados de um post ou reel, ou '' se não existir."""
         media_path = self.resolve_media_path(bucket, relpath)
         profile, category = self._extract_profile_category(bucket, media_path)
-        if category != "posts":
+        meta_names = self._metadata_filenames_for_media(category, media_path)
+        if not meta_names:
             return ""
-        match = re.match(r"^(.+_posts_[^_]+)_\d+(?:_\d+)?\.[^.]+$", media_path.name)
-        if not match:
-            return ""
-        meta_name = f"{match.group(1)}.json"
-        cache_key = (profile, meta_name)
+        cache_key = (profile, meta_names[0])
         if cache_key in self._caption_cache:
             return self._caption_cache[cache_key]
         caption = ""
-        for meta_path in self._candidate_metadata_paths(media_path.parent, profile, meta_name):
-            caption = self._load_caption_from_json(meta_path)
+        for meta_name in meta_names:
+            for meta_path in self._candidate_metadata_paths(media_path.parent, profile, category, meta_name):
+                caption = self._load_caption_from_json(meta_path)
+                if caption:
+                    break
             if caption:
                 break
         self._caption_cache[cache_key] = caption
         return caption
+
+    def _metadata_filenames_for_media(self, category: str, media_path: Path) -> list[str]:
+        if category == "posts":
+            match = re.match(r"^(.+_posts_[^_]+)_\d+(?:_\d+)?\.[^.]+$", media_path.name)
+            return [f"{match.group(1)}.json"] if match else []
+        if category == "reels":
+            names = [f"{media_path.stem}.json"]
+            stripped = re.sub(r"_\d+$", "", media_path.stem)
+            if stripped != media_path.stem:
+                names.append(f"{stripped}.json")
+            return names
+        return []
 
     def reveal_in_explorer(self, bucket: str, relpath: str) -> Path:
         """Abre o Windows Explorer destacando o arquivo solicitado dentro do bucket."""
@@ -212,11 +224,11 @@ class CurationStore:
         subprocess.Popen(["explorer.exe", f"/select,{target}"])
         return target
 
-    def _candidate_metadata_paths(self, media_dir: Path, profile: str, meta_name: str) -> list[Path]:
+    def _candidate_metadata_paths(self, media_dir: Path, profile: str, category: str, meta_name: str) -> list[Path]:
         candidates = [media_dir / meta_name]
-        pending_posts = self.bucket_root("pending") / profile / "posts"
-        if pending_posts.exists():
-            candidates.extend(pending_posts.rglob(meta_name))
+        pending_cat = self.bucket_root("pending") / profile / category
+        if pending_cat.exists():
+            candidates.extend(pending_cat.rglob(meta_name))
         return candidates
 
     def _load_caption_from_json(self, meta_path: Path) -> str:
@@ -271,7 +283,7 @@ class CurationStore:
     def _extract_profile_category(self, bucket: str, path: Path) -> tuple[str, str]:
         parts = path.relative_to(self.bucket_root(bucket)).parts
         if len(parts) < 3 or parts[1] not in VALID_CATEGORIES:
-            raise ValueError(f"Estrutura inesperada para {path}; esperado <perfil>/<stories|posts>/...")
+            raise ValueError(f"Estrutura inesperada para {path}; esperado <perfil>/<stories|posts|reels|highlights>/...")
         return parts[0], parts[1]
 
     def _build_destination(self, to_bucket: str, profile: str, category: str, filename: str) -> Path:

@@ -7,8 +7,33 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
-- MIT License for open-source release.
+- `reels` category MVP (`reels.py`, `reels_runtime.py`) with multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), `lookback_days` filtering, isolated state (`state/*_reels_seen.json`), and per-reel JSON metadata.
+- `highlights` category MVP (`highlights.py`, `highlights_runtime.py`) with multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), album-grouped storage, Windows NTFS-safe filenames, and `highlight_metadata.json`.
+- Local web control panel (`scripts/curar_midia.py`) expanded with **Diagnostics** (health, provider availability bars, recent errors) and **Profiles / Config v2** (add/remove profiles, Stories/Posts/Reels/Highlights toggles, backup to `config.json.bak`, atomic writes).
+- `monitor-instagram status` now shows `posts`, `reels`, and `highlights` summaries alongside per-provider availability percentages aggregated from recent run reports.
+- Reels caption loading in `CurationStore` (`read_caption`) using stem-first metadata resolution.
+- Shared batch/media helpers (`ensure_batch_free_space`, `has_complete_media_file`, `remove_incomplete_media_file`, `classify_provider_error`) extracted to `download.py`.
+
+### Fixed
+- Path traversal protection via `is_valid_instagram_username()` across `config_runtime.py`, `curation_server.py`, and `_sanitize_username()`.
+- Deterministic `(st_mtime, name)` tie-breaking when sorting `stories_run_*.json` reports in `status.py`.
+- Relative config paths (`output_dir`, `state_dir`, `log_dir`, `daily_dir`) resolved against `config_path.parent` in `status.py`.
+- Guarded `saveConfig()` in `curation_ui.html` against overwriting `config.json` before load completes.
+- Consolidated multi-category totals (`all_extracted`, `all_downloaded`, `all_skipped`, `all_failed`) in `main.py` final log and multi-category failure checks in `status.py` health indicator.
+- `docs/ARCHITECTURE.md` updated for multi-provider fallback, circuit breaker, `posts`/`reels`/`highlights`, config v2, and local control panel.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- Public open-source release under MIT License (`SECURITY.md`, GitHub Issue/PR templates, `.gitattributes`).
+- Multi-provider stories fallback (`anonyig` v2, `storynavigation`, `sssinstagram`, `instasaved`) with circuit breaker and redacted diagnostics.
+- Parallel `posts` MVP pipeline (`posts.py`, `posts_runtime.py`) with `lookback_days`, per-post JSON metadata, and isolated state.
+- User-friendly `config v2` format (`config_v2.py`) and `monitor-instagram config migrate` CLI command.
+- Local Split-View media curation UI (`scripts/curar_midia.py`, `curation_server.py`, `curation_store.py`, `curation_ui.html`) with same-origin CSRF protection.
+- CI matrix testing Python 3.11 and 3.12 on Ubuntu and Windows with Node 24 actions and coverage gate.
 - `CONTRIBUTING.md` with development setup and guidelines.
 - `CHANGELOG.md` following Keep a Changelog format.
 - English `README.md` (Portuguese version preserved as `README.pt-BR.md`).

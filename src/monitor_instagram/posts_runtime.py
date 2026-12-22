@@ -1,10 +1,15 @@
 import json
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from .download import guess_extension
+from .download import (
+    classify_provider_error,
+    ensure_batch_free_space,
+    guess_extension,
+    has_complete_media_file,
+    remove_incomplete_media_file,
+)
 from .extractors.anonyig import extract_items_anonyig_posts_playwright_diagnostic
 from .extractors.sssinstagram import extract_items_sssinstagram_posts_playwright
 from .extractors.storynavigation import extract_items_storynavigation_posts_api
@@ -83,18 +88,9 @@ def ensure_posts_free_space(output_dir: Path, posts_config: dict[str, object]) -
 
     Example: ensure_posts_free_space(Path("downloads"), {"max_items_per_profile": 30})
     """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    required_bytes = _required_posts_free_bytes(posts_config)
-    free_bytes = shutil.disk_usage(output_dir).free
-    if free_bytes < required_bytes:
-        raise RuntimeError(f"free disk space invalid: {free_bytes!r}. Expected at least {required_bytes} bytes")
-
-
-def _required_posts_free_bytes(posts_config: dict[str, object]) -> int:
-    max_items = posts_config.get("max_items_per_profile", 1)
-    if isinstance(max_items, bool) or not isinstance(max_items, int):
-        raise ValueError(f"posts.max_items_per_profile invalido: {max_items!r}. Esperado inteiro")
-    return max(50 * 1024 * 1024, max_items * 5 * 1024 * 1024)
+    ensure_batch_free_space(
+        output_dir, posts_config.get("max_items_per_profile", 1), setting_name="posts.max_items_per_profile"
+    )
 
 
 def _attach_posts_extraction_stats(
@@ -143,30 +139,15 @@ def _process_post_media_item(
     folder = _post_output_folder(output_dir, item)
     filename = build_post_media_filename(item["username"], item["post_id"], item["media_index"], _post_extension(item))
     target_path = folder / filename
-    if _has_complete_post_media_file(target_path):
+    if has_complete_media_file(target_path):
         seen.update(dedupe_keys)
         return filename, "skipped_seen"
     ok = download_file(media_url, str(folder), filename, timeout_s, retries)
     if not ok:
-        _remove_incomplete_post_media_file(target_path)
+        remove_incomplete_media_file(target_path)
         return filename, "failed"
     seen.update(dedupe_keys)
     return filename, "downloaded"
-
-
-def _has_complete_post_media_file(path: Path) -> bool:
-    try:
-        return path.is_file() and path.stat().st_size >= 1024
-    except OSError:
-        return False
-
-
-def _remove_incomplete_post_media_file(path: Path) -> None:
-    try:
-        if path.is_file() and path.stat().st_size < 1024:
-            path.unlink()
-    except OSError:
-        return
 
 
 def _write_post_metadata(
@@ -267,10 +248,4 @@ def _classify_posts_provider_status(*, item_count: int, error: str | None) -> st
         return "ok"
     if not error:
         return "no_posts"
-    if "not_found" in error or "not found" in error:
-        return "not_found"
-    if "timeout" in error:
-        return "timeout"
-    if "blocked" in error or "captcha" in error:
-        return "blocked"
-    return "provider_error"
+    return classify_provider_error(error)
