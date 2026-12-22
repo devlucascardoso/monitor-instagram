@@ -8,7 +8,21 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 ## [Unreleased]
 
 ### Added
-- MIT License for open-source release.
+- `status` snapshot and CLI output now include the `posts` block from the latest run report.
+- `status` snapshot and CLI output now include per-provider availability/error summary aggregated from recent `stories_run_*.json` reports.
+
+### Changed
+- `docs/ARCHITECTURE.md` updated to reflect multi-provider fallback, circuit breaker, parallel `posts` pipeline, config v2, and local curation UI.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- Public open-source release under MIT License (`SECURITY.md`, GitHub Issue/PR templates, `.gitattributes`).
+- Multi-provider stories fallback (`anonyig` v2, `storynavigation`, `sssinstagram`, `instasaved`) with circuit breaker and redacted diagnostics.
+- Parallel `posts` MVP pipeline (`posts.py`, `posts_runtime.py`) with `lookback_days`, per-post JSON metadata, and isolated state.
+- User-friendly `config v2` format (`config_v2.py`) and `monitor-instagram config migrate` CLI command.
+- Local Split-View media curation UI (`scripts/curar_midia.py`, `curation_server.py`, `curation_store.py`, `curation_ui.html`) with same-origin CSRF protection.
+- CI matrix testing Python 3.11 and 3.12 on Ubuntu and Windows with Node 24 actions and coverage gate.
 - `CONTRIBUTING.md` with development setup and guidelines.
 - `CHANGELOG.md` following Keep a Changelog format.
 - English `README.md` (Portuguese version preserved as `README.pt-BR.md`).

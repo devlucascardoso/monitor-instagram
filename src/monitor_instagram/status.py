@@ -42,8 +42,76 @@ def _directory_size_bytes(path: Path) -> int:
     return total
 
 
+_HEALTHY_PROVIDER_STATUSES = {"ok", "no_stories", "no_posts"}
+_ERROR_PROVIDER_STATUSES = {"timeout", "blocked", "provider_error", "empty_unverified", "unknown"}
+
+
+def _build_posts_summary(report_obj: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not report_obj or not isinstance(report_obj.get("posts"), dict):
+        return None
+    posts_block = report_obj["posts"]
+    totals = posts_block.get("totals", {}) if isinstance(posts_block.get("totals"), dict) else {}
+    return {
+        "profiles_count": int(totals.get("profiles", 0) or 0),
+        "extracted": int(totals.get("extracted", 0) or 0),
+        "downloaded_posts": int(totals.get("downloaded_posts", 0) or 0),
+        "downloaded_media": int(totals.get("downloaded_media", 0) or 0),
+        "skipped_seen": int(totals.get("skipped_seen", 0) or 0),
+        "failed_downloads": int(totals.get("failed_downloads", 0) or 0),
+    }
+
+
+def _record_provider_status(stats: dict[str, dict[str, Any]], provider: str, status: str) -> None:
+    entry = stats.setdefault(provider, {"total": 0, "ok": 0, "empty": 0, "errors": 0, "skipped": 0})
+    entry["total"] += 1
+    normalized = str(status or "unknown").strip().lower()
+    if normalized == "ok":
+        entry["ok"] += 1
+    elif normalized in {"no_stories", "no_posts"}:
+        entry["empty"] += 1
+    elif normalized == "skipped_provider_unhealthy":
+        entry["skipped"] += 1
+    elif normalized in _ERROR_PROVIDER_STATUSES or normalized != "not_found":
+        entry["errors"] += 1
+
+
+def _sorted_run_reports(log_dir: Path) -> list[Path]:
+    # Tie-break on filename (YYYYMMDD_HHMMSS) when two reports share the same filesystem mtime tick.
+    return sorted(log_dir.glob("stories_run_*.json"), key=lambda item: (item.stat().st_mtime, item.name), reverse=True)
+
+
+def _build_provider_availability(log_dir: Path, max_reports: int = 30) -> dict[str, dict[str, Any]]:
+    if not log_dir.exists():
+        return {}
+    report_files = _sorted_run_reports(log_dir)
+    raw_stats: dict[str, dict[str, Any]] = {}
+    for report_file in report_files[:max(1, max_reports)]:
+        report = _safe_read_json(report_file)
+        if not report:
+            continue
+        for profile in report.get("profiles", []) if isinstance(report.get("profiles"), list) else []:
+            statuses = profile.get("provider_statuses", {}) if isinstance(profile, dict) else {}
+            if isinstance(statuses, dict):
+                for provider, status in statuses.items():
+                    _record_provider_status(raw_stats, str(provider), str(status))
+        posts_block = report.get("posts", {}) if isinstance(report.get("posts"), dict) else {}
+        for profile in posts_block.get("profiles", []) if isinstance(posts_block.get("profiles"), list) else []:
+            statuses = profile.get("provider_statuses", {}) if isinstance(profile, dict) else {}
+            if isinstance(statuses, dict):
+                for provider, status in statuses.items():
+                    _record_provider_status(raw_stats, str(provider), str(status))
+
+    availability: dict[str, dict[str, Any]] = {}
+    for provider in sorted(raw_stats):
+        entry = raw_stats[provider]
+        effective = entry["ok"] + entry["empty"] + entry["errors"]
+        pct = round(((entry["ok"] + entry["empty"]) / effective) * 100.0, 1) if effective > 0 else 0.0
+        availability[provider] = {**entry, "availability_pct": pct}
+    return availability
+
+
 def _latest_run_report(log_dir: Path) -> tuple[Path | None, dict[str, Any] | None]:
-    report_files = sorted(log_dir.glob("stories_run_*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+    report_files = _sorted_run_reports(log_dir)
     for report_file in report_files:
         report_obj = _safe_read_json(report_file)
         if report_obj is not None:
@@ -85,20 +153,29 @@ def _build_weekly_trend(*, daily_dir: Path, window_days: int = 7) -> dict[str, A
     }
 
 
-def build_status_snapshot(config_path: str = "config.json") -> dict[str, Any]:
-    cfg = load_config(config_path)
+def _resolve_config_dir(raw_path: str, config_dir: Path) -> Path:
+    path = Path(raw_path)
+    return path.resolve() if path.is_absolute() else (config_dir / path).resolve()
 
-    output_dir = Path(cfg["output_dir"]).resolve()
-    state_dir = Path(cfg["state_dir"]).resolve()
-    log_dir = Path(cfg["log_dir"]).resolve()
+
+def build_status_snapshot(config_path: str = "config.json") -> dict[str, Any]:
+    resolved_config_path = Path(config_path).resolve()
+    config_dir = resolved_config_path.parent
+    cfg = load_config(str(resolved_config_path))
+
+    output_dir = _resolve_config_dir(str(cfg["output_dir"]), config_dir)
+    state_dir = _resolve_config_dir(str(cfg["state_dir"]), config_dir)
+    log_dir = _resolve_config_dir(str(cfg["log_dir"]), config_dir)
     observability_cfg = cfg.get("observability", {}) if isinstance(cfg.get("observability"), dict) else {}
     daily_summary_cfg = observability_cfg.get("daily_summary", {}) if isinstance(observability_cfg.get("daily_summary"), dict) else {}
     daily_dir_setting = str(daily_summary_cfg.get("output_dir", "./runs/daily"))
-    daily_dir = Path(daily_dir_setting).resolve() if Path(daily_dir_setting).is_absolute() else (Path.cwd() / daily_dir_setting).resolve()
+    daily_dir = _resolve_config_dir(daily_dir_setting, config_dir)
 
     latest_report_path, latest_report_obj = _latest_run_report(log_dir)
     totals = latest_report_obj.get("totals", {}) if latest_report_obj else {}
     profile_status_counts = totals.get("profile_status_counts", {}) if isinstance(totals.get("profile_status_counts"), dict) else {}
+    posts_summary = _build_posts_summary(latest_report_obj)
+    provider_availability = _build_provider_availability(log_dir)
 
     job_state_path = state_dir / "stories_job_state.json"
     job_state = _safe_read_json(job_state_path) or {}
@@ -128,7 +205,9 @@ def build_status_snapshot(config_path: str = "config.json") -> dict[str, Any]:
             "skipped_seen": int(totals.get("skipped_seen", 0) or 0),
             "failed_downloads": int(totals.get("failed_downloads", 0) or 0),
             "profile_status_counts": profile_status_counts,
+            "posts": posts_summary,
         },
+        "provider_availability": provider_availability,
         "job_state": {
             "last_run_at": str(job_state.get("last_run_at", "")),
             "last_report_file": str(job_state.get("last_report_file", "")),
@@ -151,10 +230,12 @@ def render_status_text(snapshot: dict[str, Any]) -> str:
     profiles = snapshot.get("profiles", [])
 
     failed = int(latest.get("failed_downloads", 0))
+    posts_failed = int((latest.get("posts") or {}).get("failed_downloads", 0)) if isinstance(latest.get("posts"), dict) else 0
+    total_failed = failed + posts_failed
     streak = int(job_state.get("zero_extracted_streak", 0))
 
     # Health indicator
-    if failed > 0 or streak >= 3:
+    if total_failed > 0 or streak >= 3:
         health = "\u26a0\ufe0f  attention"
     elif not latest.get("run_id"):
         health = "\u2753 no data"
@@ -183,8 +264,25 @@ def render_status_text(snapshot: dict[str, Any]) -> str:
         lines.append(f"  ID:         {run_id}")
         lines.append(f"  Finished:   {finished}")
         lines.append(f"  Extracted:  {extracted}  New: {downloaded}  Failed: {failed}")
+        posts = latest.get("posts")
+        if isinstance(posts, dict):
+            lines.append(
+                f"  Posts:      {posts.get('extracted', 0)} ext  "
+                f"{posts.get('downloaded_posts', 0)} posts/{posts.get('downloaded_media', 0)} media  "
+                f"Failed: {posts.get('failed_downloads', 0)}"
+            )
         if streak > 0:
             lines.append(f"  Zero-streak: {streak} consecutive runs")
+
+    providers = snapshot.get("provider_availability", {})
+    if isinstance(providers, dict) and providers:
+        lines.append("")
+        lines.append("\U0001f50c Providers")
+        for provider, stats in providers.items():
+            lines.append(
+                f"  {provider:<16} {stats.get('availability_pct', 0.0):5.1f}% ok  "
+                f"(ok={stats.get('ok', 0)} empty={stats.get('empty', 0)} err={stats.get('errors', 0)})"
+            )
 
     # Storage
     lines.append("")

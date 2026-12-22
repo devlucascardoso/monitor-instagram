@@ -1,19 +1,22 @@
-﻿# NOTES
+﻿# Architecture Notes
 
-## Missao Atual (Stories-Only)
-- Objetivo operacional: nao perder stories de perfis monitorados em execucoes recorrentes.
-- Escopo ativo no runtime: somente `stories`.
-- Fluxos legados de `posts/reels/highlights` foram isolados em `legacy_non_story.py` e estao desativados.
+## Current Mission & Scope
+- Operational goal: avoid missing public content from monitored Instagram profiles in recurring local runs.
+- Active categories in runtime:
+  - `stories` (primary): multi-provider fallback (`anonyig` v2, `storynavigation`, `sssinstagram`, `instasaved`).
+  - `posts` (MVP): recurring window via `lookback_days` (`posts.py`, `posts_runtime.py`), per-post JSON metadata, isolated `state/*_posts_seen.json`.
+- Config v2 (`config_v2.py`) provides a profile-centric format with `monitor-instagram config migrate`.
+- Local Split-View media curation UI (`scripts/curar_midia.py`, `curation_server.py`, `curation_store.py`, `curation_ui.html`) runs on `127.0.0.1` with same-origin CSRF protection on mutating endpoints.
 
-## Estado Atual de Desenvolvimento
-- `instagram_downloader.py` foi reestruturado para missao principal stories:
-  - Extracao multi-provider: `instasaved` + `anonyig`.
-  - Dedupe por fingerprint estavel + estado persistido em `state/*_stories_seen.json`.
-  - Download robusto com retry/backoff para status transientes (429/5xx) e validacao de URL.
-  - Lock de execucao para evitar concorrencia entre runs.
-  - Logging estruturado em arquivo e console.
-  - Relatorio JSON por execucao em `runs/logs/stories_run_*.json`.
-- Config atualizado com parametros operacionais (`extract_retries`, `operational.lock_*`).
+## Current Development State
+- Runtime architecture:
+  - Multi-provider stories extraction with `ProviderCircuitState` circuit breaker (`provider_circuit.py`) and redacted diagnostics (`extractors/diagnostics.py`).
+  - Deduplication by stable fingerprint + persisted state in `state/*_stories_seen.json` and `state/*_posts_seen.json`.
+  - Robust download with retry/backoff for transient status codes (429/5xx) and URL validation.
+  - Exclusive lock file to prevent concurrent runs.
+  - Structured logging to file and console, plus JSON reports in `runs/logs/stories_run_*.json`.
+- `status.py` consolidates latest `stories` and `posts` metrics, storage usage, weekly trend, and per-provider availability across recent run reports.
+- Config supports operational parameters (`extract_retries`, `operational.lock_*`, `operational.provider_circuit_failure_threshold`).
 
 ## Politica de Retencao de Stories
 - Politica oficial: `append-only` em `downloads` + `seen`; o projeto nao apaga stories automaticamente.
