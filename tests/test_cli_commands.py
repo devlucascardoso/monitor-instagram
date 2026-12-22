@@ -123,6 +123,14 @@ def test_cli_status_text_path(monkeypatch, capsys):
     assert "STATUS-TEXT" in captured.out
 
 
+def test_cli_ui_subcommand_registered():
+    parser = cli._build_cli_parser()
+    args = parser.parse_args(["ui", "--port", "9001", "--no-browser", "--base-dir", "."])
+    assert args.command == "ui"
+    assert args.port == 9001
+    assert args.no_browser is True
+
+
 def test_cli_test_notify_dotenv_importerror(monkeypatch, capsys):
     monkeypatch.setattr("monitor_instagram.alerts.send_test_notification", lambda: {"telegram": "ok"})
 

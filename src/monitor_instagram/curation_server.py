@@ -6,7 +6,9 @@ import json
 import mimetypes
 import os
 import shutil
+import threading
 from collections.abc import Callable
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,10 +22,17 @@ from .status import _build_provider_availability, _latest_run_report, build_stat
 
 UI_HTML_PATH = Path(__file__).with_name("curation_ui.html")
 RevealCallable = Callable[[str, str], Path]
+RunCallable = Callable[[str], int]
+
+
+def _default_run_collector(config_path: str) -> int:
+    from .main import main
+
+    return main(config_path)
 
 
 class CurationHttpServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer com instância injetada de CurationStore."""
+    """ThreadingHTTPServer com instância injetada de CurationStore e runner em background."""
 
     def __init__(
         self,
@@ -31,11 +40,55 @@ class CurationHttpServer(ThreadingHTTPServer):
         store: CurationStore,
         reveal_fn: RevealCallable | None = None,
         base_dir: Path | None = None,
+        run_fn: RunCallable | None = None,
     ) -> None:
         self.store = store
         self.base_dir = Path(base_dir).resolve() if base_dir is not None else store.base_dir
         self.reveal_fn = reveal_fn or store.reveal_in_explorer
+        self.run_fn = run_fn or _default_run_collector
+        self._run_lock = threading.Lock()
+        self._run_state: dict[str, object] = {
+            "running": False,
+            "started_at": "",
+            "finished_at": "",
+            "exit_code": None,
+            "error": "",
+        }
         super().__init__(server_address, CurationRouteResponder)
+
+    def get_run_status(self) -> dict[str, object]:
+        with self._run_lock:
+            return dict(self._run_state)
+
+    def start_background_run(self, config_path: Path) -> bool:
+        with self._run_lock:
+            if bool(self._run_state["running"]):
+                return False
+            self._run_state = {
+                "running": True,
+                "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "finished_at": "",
+                "exit_code": None,
+                "error": "",
+            }
+
+        def _worker() -> None:
+            exit_code: int | None = None
+            error = ""
+            try:
+                exit_code = int(self.run_fn(str(config_path)))
+            except Exception as exc:
+                error = str(exc)
+            finally:
+                self.store.invalidate_cache()
+                with self._run_lock:
+                    self._run_state["running"] = False
+                    self._run_state["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    self._run_state["exit_code"] = exit_code
+                    self._run_state["error"] = error
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
 
 
 class CurationRouteResponder(BaseHTTPRequestHandler):
@@ -53,6 +106,12 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/items":
             self._handle_list_items(parsed.query)
+            return
+        if parsed.path == "/api/feed":
+            self._handle_feed(parsed.query)
+            return
+        if parsed.path == "/api/run-status":
+            self._send_json(self.server.get_run_status())
             return
         if parsed.path == "/api/caption":
             self._handle_caption(parsed.query)
@@ -97,7 +156,52 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         if parsed.path == "/api/config":
             self._handle_save_config()
             return
+        if parsed.path == "/api/run":
+            self._handle_run()
+            return
         self.send_error(HTTPStatus.NOT_FOUND)
+
+    def _handle_feed(self, query: str) -> None:
+        params = parse_qs(query)
+        bucket = params.get("bucket", ["pending"])[0]
+        category = params.get("category", ["all"])[0]
+        profile = params.get("profile", [""])[0] or None
+        search = params.get("q", [""])[0].strip().lower()
+        refresh = params.get("refresh", ["0"])[0] == "1"
+        try:
+            limit = max(1, min(200, int(params.get("limit", ["60"])[0])))
+        except ValueError:
+            limit = 60
+        try:
+            profiles, raw_items, bucket_bytes = self.server.store.query_bucket(
+                bucket=bucket, category=category, profile=profile, refresh=refresh
+            )
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        filtered = raw_items
+        if search:
+            filtered = [
+                it for it in raw_items if search in it.profile.lower() or search in it.filename.lower() or search in it.date_folder.lower()
+            ]
+        self._send_json(
+            {
+                "profiles": profiles,
+                "items": [it.to_dict() for it in filtered[:limit]],
+                "total_items": len(filtered),
+                "bucket_bytes": bucket_bytes,
+            }
+        )
+
+    def _handle_run(self) -> None:
+        config_path = self.server.base_dir / "config.json"
+        if not config_path.is_file():
+            self._send_json({"error": "config.json nao encontrado. Adicione ao menos um perfil primeiro."}, HTTPStatus.BAD_REQUEST)
+            return
+        if not self.server.start_background_run(config_path):
+            self._send_json({"error": "coleta ja esta em andamento", "status": self.server.get_run_status()}, HTTPStatus.CONFLICT)
+            return
+        self._send_json({"started": True, "status": self.server.get_run_status()}, HTTPStatus.ACCEPTED)
 
     def _handle_list_items(self, query: str) -> None:
         params = parse_qs(query)
@@ -367,6 +471,7 @@ def create_curation_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     reveal_fn: RevealCallable | None = None,
+    run_fn: RunCallable | None = None,
 ) -> CurationHttpServer:
     """Cria o servidor HTTP local de curadoria apontando para base_dir."""
-    return CurationHttpServer((host, port), CurationStore(base_dir), reveal_fn=reveal_fn, base_dir=base_dir)
+    return CurationHttpServer((host, port), CurationStore(base_dir), reveal_fn=reveal_fn, base_dir=base_dir, run_fn=run_fn)

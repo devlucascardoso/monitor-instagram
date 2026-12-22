@@ -6,302 +6,815 @@
   <title>Curadoria — MonitorInstagram</title>
   <style>
     :root {
+      --bg: #f9fafb; --panel: #ffffff; --panel-2: #f3f4f6; --border: #e5e7eb;
+      --text: #111827; --muted: #6b7280; --accent: #e1306c; --accent-2: #f77737;
+      --accent-soft: #fdf2f8; --ok: #16a34a; --ok-soft: #dcfce7;
+      --bad: #dc2626; --bad-soft: #fee2e2; --warn: #d97706;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --sidebar-w: 340px; --caption-h: 130px;
+    }
+    [data-theme="dark"] {
       --bg: #0f1115; --panel: #161a22; --panel-2: #1d232e; --border: #2a3140;
-      --text: #e6ebf5; --muted: #8f9bb3; --accent: #4f8cff;
-      --ok: #22c55e; --bad: #ef4444; --warn: #f59e0b;
-      --sidebar-w: 360px; --caption-h: 130px;
+      --text: #e6ebf5; --muted: #8f9bb3; --accent: #e1306c; --accent-2: #f77737;
+      --accent-soft: #2c1522; --ok: #22c55e; --ok-soft: #14532d;
+      --bad: #ef4444; --bad-soft: #7f1d1d; --warn: #f59e0b;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; height: 100vh; display: grid; grid-template-columns: var(--sidebar-w) 6px 1fr;
-      background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, sans-serif;
-      overflow: hidden;
+      margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+      background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, sans-serif;
     }
-    aside {
+    body.in-triage { height: 100vh; overflow: hidden; }
+    button {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      padding: 7px 12px; border-radius: 8px; cursor: pointer; font: inherit; transition: all 0.14s ease;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active {
+      background: var(--text); border-color: var(--text); color: var(--panel); font-weight: 600;
+    }
+    button.primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent;
+      color: #fff; font-weight: 600;
+    }
+    button.primary:hover { filter: brightness(1.06); }
+    button.primary:disabled { opacity: 0.6; cursor: wait; }
+    button.small { padding: 4px 10px; font-size: 12px; }
+    button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+    button.ghost:hover { background: var(--panel-2); color: var(--text); }
+    button.ghost.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+    input[type="text"], input[type="search"], input[type="number"], select {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 11px; font: inherit;
+    }
+    input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+
+    /* Top bar */
+    .app-header {
+      position: sticky; top: 0; z-index: 30; background: var(--panel);
+      border-bottom: 1px solid var(--border); padding: 10px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; cursor: pointer; }
+    .brand-icon {
+      width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-size: 14px;
+    }
+    .local-pill {
+      font-size: 11px; font-weight: 500; color: var(--muted); background: var(--panel-2);
+      border: 1px solid var(--border); padding: 2px 8px; border-radius: 999px;
+    }
+    .nav-tabs { display: flex; gap: 4px; align-items: center; }
+    .quick-add { display: flex; gap: 6px; align-items: center; }
+    .quick-add input { width: 210px; border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+    .run-status { font-size: 12px; color: var(--muted); }
+    .run-status.running { color: var(--accent); font-weight: 600; }
+    .run-status.ok { color: var(--ok); }
+    .run-status.err { color: var(--bad); }
+
+    /* Views */
+    .view-page { display: none; flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 20px; }
+    .view-page.active { display: block; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px; box-shadow: var(--shadow);
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .between { justify-content: space-between; }
+
+    /* Onboarding */
+    .onboarding {
+      text-align: center; padding: 38px 24px; max-width: 620px; margin: 20px auto 28px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+    }
+    .onboarding h1 { margin: 0 0 8px; font-size: 24px; }
+    .onboarding p { margin: 0 0 20px; color: var(--muted); }
+    .onboarding .form-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 14px; }
+    .onboarding input[type="text"] { width: 260px; border-radius: 999px; padding: 10px 16px; }
+    .onboarding .chk-row { display: flex; gap: 16px; justify-content: center; margin-bottom: 18px; color: var(--muted); }
+
+    /* Story rings */
+    .rings-bar {
+      display: flex; gap: 16px; overflow-x: auto; padding: 6px 2px 10px; align-items: flex-start;
+    }
+    .ring-item {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      cursor: pointer; min-width: 74px; text-align: center; user-select: none;
+    }
+    .ring-outer {
+      width: 64px; height: 64px; border-radius: 50%; padding: 3px; position: relative;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      transition: transform 0.14s ease;
+    }
+    .ring-item:hover .ring-outer { transform: scale(1.05); }
+    .ring-outer.empty-ring { background: var(--border); }
+    .ring-outer.add-ring {
+      background: transparent; border: 2px dashed var(--border); display: grid; place-items: center;
+      font-size: 24px; color: var(--muted);
+    }
+    .ring-inner {
+      width: 100%; height: 100%; border-radius: 50%; background: var(--panel);
+      display: grid; place-items: center; font-weight: 700; font-size: 20px; color: var(--text);
+      border: 2px solid var(--panel);
+    }
+    .ring-badge {
+      position: absolute; bottom: -2px; right: -2px; font-size: 11px; font-weight: 700;
+      background: var(--accent); color: #fff; border: 2px solid var(--panel);
+      padding: 0 6px; border-radius: 999px; line-height: 16px;
+    }
+    .ring-label {
+      font-size: 12px; color: var(--text); max-width: 82px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    /* Feed / Profile Grid */
+    .section-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-wrap: wrap; margin: 22px 0 14px;
+    }
+    .section-head h2 { margin: 0; font-size: 18px; }
+    .media-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px;
+    }
+    .media-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .media-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .thumb-wrap {
+      position: relative; aspect-ratio: 4 / 5; background: #000; cursor: pointer; overflow: hidden;
+    }
+    .thumb-wrap img, .thumb-wrap video {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .cat-badge {
+      position: absolute; top: 8px; left: 8px; background: rgba(15, 23, 42, 0.72);
+      color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+      text-transform: capitalize;
+    }
+    .play-badge {
+      position: absolute; top: 8px; right: 8px; background: rgba(15, 23, 42, 0.72);
+      color: #fff; font-size: 11px; width: 24px; height: 24px; border-radius: 50%;
+      display: grid; place-items: center;
+    }
+    .card-foot {
+      padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .card-info { min-width: 0; }
+    .card-user { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card-date { font-size: 11px; color: var(--muted); }
+    .card-acts { display: flex; gap: 4px; }
+    .icon-btn {
+      width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+      font-size: 13px; border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .icon-btn.ok:hover { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+    .icon-btn.bad:hover { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+
+    /* Profile Page (Option A) */
+    .profile-hero {
+      display: flex; align-items: center; justify-content: center; gap: 28px; flex-wrap: wrap;
+      padding: 26px 16px; border-bottom: 1px solid var(--border); margin-bottom: 16px;
+    }
+    .profile-avatar-lg {
+      width: 96px; height: 96px; border-radius: 50%; padding: 4px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    }
+    .profile-avatar-lg .ring-inner { font-size: 34px; }
+    .profile-meta-main h1 { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px; }
+    .status-pill {
+      font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px;
+      background: var(--ok-soft); color: var(--ok);
+    }
+    .profile-stats { margin: 8px 0 12px; color: var(--muted); font-size: 14px; }
+    .profile-stats strong { color: var(--text); }
+    .chip-toggle {
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    }
+    .chip-toggle.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+
+    /* Triage Split-View */
+    .triage-shell {
+      display: none; flex: 1; min-height: 0; overflow: hidden;
+      grid-template-columns: var(--sidebar-w) 6px 1fr;
+    }
+    .triage-shell.active { display: grid; }
+    .triage-shell aside {
       display: flex; flex-direction: column; border-right: 1px solid var(--border);
       background: var(--panel); min-height: 0; min-width: 220px; overflow: hidden;
     }
-    .splitter-v {
-      cursor: col-resize; background: transparent; border-right: 1px solid var(--border);
-      transition: background 0.15s;
-    }
+    .splitter-v { cursor: col-resize; background: transparent; border-right: 1px solid var(--border); }
     .splitter-v:hover, .splitter-v.dragging { background: var(--accent); }
-    .splitter-h {
-      height: 6px; cursor: row-resize; background: transparent;
-      border-top: 1px solid var(--border); transition: background 0.15s; flex-shrink: 0;
-    }
+    .splitter-h { height: 6px; cursor: row-resize; background: transparent; border-top: 1px solid var(--border); flex-shrink: 0; }
     .splitter-h:hover, .splitter-h.dragging { background: var(--accent); }
-    .topbar { padding: 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .between { justify-content: space-between; }
-    button {
-      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit;
-    }
-    button:hover { border-color: var(--accent); }
-    button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-    button.small { padding: 3px 8px; font-size: 12px; }
-    .profiles {
-      max-height: 32vh; overflow-y: auto; border-bottom: 1px solid var(--border); padding: 6px;
-    }
+    .triage-topbar { padding: 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+    .profiles-list { max-height: 30vh; overflow-y: auto; border-bottom: 1px solid var(--border); padding: 6px; }
     .profile-item, .media-item {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       padding: 7px 10px; border-radius: 6px; cursor: pointer;
     }
     .profile-item:hover, .media-item:hover { background: var(--panel-2); }
-    .profile-item.selected, .media-item.selected { background: #22304a; border: 1px solid var(--accent); }
+    .profile-item.selected, .media-item.selected { background: var(--accent-soft); border: 1px solid var(--accent); }
     .badge { background: var(--panel-2); color: var(--muted); padding: 1px 7px; border-radius: 999px; font-size: 12px; }
-    .items { flex: 1; overflow-y: auto; padding: 6px; }
+    .items-list { flex: 1; overflow-y: auto; padding: 6px; }
     .date-header { font-size: 11px; color: var(--muted); text-transform: uppercase; padding: 8px 10px 4px; }
     .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
     .load-more { width: 100%; margin: 8px 0 4px; }
-    main { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
-    .stage {
-      flex: 1; display: flex; align-items: center; justify-content: center;
-      padding: 10px; min-height: 120px; position: relative; overflow: hidden;
-    }
+    .triage-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: var(--bg); }
+    .stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; min-height: 120px; overflow: hidden; }
     .stage video, .stage img {
-      width: 100%; height: 100%; object-fit: contain; border-radius: 10px;
-      background: #000; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      width: 100%; height: 100%; object-fit: contain; border-radius: 10px; background: #000;
     }
-    .empty { color: var(--muted); text-align: center; }
     .caption-box {
       height: var(--caption-h); min-height: 48px; max-height: 60vh; overflow-y: auto;
-      padding: 10px 16px; background: #12151c; font-size: 13px; color: #cbd5e1;
+      padding: 10px 16px; background: var(--panel-2); font-size: 13px; color: var(--text);
       white-space: pre-wrap; flex-shrink: 0;
     }
     .controls {
-      border-top: 1px solid var(--border); background: var(--panel); padding: 12px 16px;
-      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-      flex-shrink: 0;
+      border-top: 1px solid var(--border); background: var(--panel); padding: 10px 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; flex-shrink: 0;
     }
     .meta { font-size: 13px; color: var(--muted); }
     .meta strong { color: var(--text); }
-    .btn-ok { background: #14532d; border-color: var(--ok); }
-    .btn-bad { background: #7f1d1d; border-color: var(--bad); }
-    .btn-undo { border-color: var(--warn); color: #fde68a; }
-    .btn-empty { border-color: var(--bad); color: #fca5a5; width: 100%; }
+    .btn-ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+    .btn-bad { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); font-weight: 600; }
+    .btn-undo { border-color: var(--warn); color: var(--warn); }
+    .btn-empty { border-color: var(--bad); color: var(--bad); width: 100%; }
     .bucket-size { font-size: 12px; color: var(--muted); }
-    .video-prefs { display: flex; gap: 6px; align-items: center; }
-    select.small {
-      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 3px 6px; border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer;
-    }
-    .kbd { font-size: 11px; opacity: 0.75; margin-left: 4px; }
-    .toast {
-      position: fixed; top: 16px; right: 16px; background: #1f2937; color: #f9fafb;
-      border: 1px solid var(--accent); padding: 8px 14px; border-radius: 8px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font-size: 13px; z-index: 50;
-      opacity: 0; pointer-events: none; transform: translateY(-6px);
-      transition: opacity 0.16s ease, transform 0.16s ease;
-    }
-    .toast.show { opacity: 1; transform: translateY(0); }
-    .panel-view {
-      flex: 1; overflow-y: auto; padding: 20px 24px; display: none; flex-direction: column; gap: 16px;
-    }
-    .panel-view.active { display: flex; }
-    .card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
-    }
-    .card h2 { margin: 0 0 10px; font-size: 16px; }
-    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-    .stat-label { font-size: 12px; color: var(--muted); }
-    .stat-val { font-size: 20px; font-weight: 600; margin-top: 2px; }
+    .kbd { font-size: 11px; opacity: 0.7; margin-left: 3px; }
+    .empty { color: var(--muted); text-align: center; padding: 28px 12px; }
+
+    /* Tables / Diagnostics */
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
     .bar-bg { background: var(--panel-2); border-radius: 999px; height: 8px; overflow: hidden; min-width: 100px; }
     .bar-fill { background: var(--ok); height: 100%; }
     .bar-fill.warn { background: var(--warn); }
     .bar-fill.bad { background: var(--bad); }
-    input[type="text"], input[type="number"] {
-      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 6px; padding: 6px 10px; font: inherit;
+    .err-box { font-family: ui-monospace, monospace; font-size: 12px; color: var(--bad); white-space: pre-wrap; margin-top: 4px; }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, 0.85);
+      display: none; align-items: center; justify-content: center; padding: 24px;
     }
-    .err-box { font-family: ui-monospace, monospace; font-size: 12px; color: #fca5a5; white-space: pre-wrap; }
-    .view-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-    .library-only {}
+    .lightbox.open { display: flex; }
+    .lightbox-card {
+      background: var(--panel); border-radius: 14px; max-width: 920px; width: 100%;
+      max-height: 92vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .lightbox-media { background: #000; display: grid; place-items: center; max-height: 70vh; overflow: hidden; }
+    .lightbox-media img, .lightbox-media video { max-width: 100%; max-height: 70vh; object-fit: contain; }
+    .lightbox-foot { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .lightbox-cap { padding: 0 16px 12px; font-size: 13px; color: var(--muted); max-height: 110px; overflow-y: auto; white-space: pre-wrap; }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--text); color: var(--panel);
+      padding: 9px 16px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+      font-size: 13px; z-index: 80; opacity: 0; pointer-events: none; transform: translateY(6px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
   </style>
 </head>
 <body>
-  <aside>
-    <div class="topbar">
-      <div class="row view-tabs" id="view-tabs">
-        <button data-view="library" class="active small">Biblioteca</button>
-        <button data-view="diagnostics" class="small">Diagnóstico</button>
-        <button data-view="config" class="small">Perfis</button>
+  <header class="app-header">
+    <div class="row">
+      <div class="brand" id="brand-home">
+        <span class="brand-icon">◎</span>
+        <span>Monitor Instagram</span>
+        <span class="local-pill">Local</span>
       </div>
-      <div class="row library-only" id="bucket-tabs">
-        <button data-bucket="pending" class="active">Pendentes</button>
-        <button data-bucket="approved">Aprovados</button>
-        <button data-bucket="discarded">Descartados</button>
-      </div>
-      <div class="row library-only" id="cat-tabs">
-        <button data-cat="all" class="active">Todos</button>
-        <button data-cat="stories">Stories</button>
-        <button data-cat="posts">Posts</button>
-        <button data-cat="reels">Reels</button>
-        <button data-cat="highlights">Destaques</button>
-      </div>
-      <div class="row between library-only">
-        <div class="bucket-size" id="bucket-size">Carregando...</div>
-        <button id="btn-refresh" class="small" title="Reler pastas do disco">Atualizar</button>
-      </div>
-      <button id="btn-empty-discarded" class="btn-empty library-only" style="display:none">Esvaziar descartados</button>
+      <nav class="nav-tabs" id="view-tabs">
+        <button class="ghost active" data-view="home">Novidades</button>
+        <button class="ghost" data-view="triage">Triagem</button>
+        <button class="ghost" data-view="config">Perfis</button>
+        <button class="ghost" data-view="diagnostics">Diagnóstico</button>
+      </nav>
     </div>
-    <div class="profiles library-only" id="profiles"></div>
-    <div class="items library-only" id="items"></div>
-  </aside>
-  <div class="splitter-v" id="splitter-v" title="Arraste para redimensionar a barra lateral"></div>
-  <main>
-    <div class="stage" id="stage"><div class="empty">Selecione um perfil para começar.</div></div>
-    <div class="splitter-h" id="splitter-h" style="display:none" title="Arraste para redimensionar a legenda"></div>
-    <div class="caption-box" id="caption" style="display:none"></div>
-    <div class="controls" id="library-controls">
-      <div class="meta" id="meta">Nenhum item selecionado</div>
+    <div class="quick-add">
+      <input type="text" id="quick-username" placeholder="+ Adicionar @perfil..." />
+      <button class="small" id="btn-quick-add">Monitorar</button>
+    </div>
+    <div class="header-actions">
+      <span class="run-status" id="run-status"></span>
+      <button class="primary small" id="btn-run-now">Baixar agora</button>
+      <button class="small" id="btn-theme" title="Alternar tema claro/escuro">🌙</button>
+    </div>
+  </header>
+
+  <!-- HOME (Combo B: Story rings + Recent feed + Onboarding) -->
+  <section class="view-page active" id="view-home">
+    <div class="onboarding" id="onboarding-card" style="display:none">
+      <h1>Bem-vindo ao Monitor Instagram</h1>
+      <p>Guarde stories, posts, reels e destaques de perfis públicos direto no seu computador. Sem login e sem anúncios.</p>
+      <div class="form-row">
+        <input type="text" id="onb-username" placeholder="Digite um @perfil público..." />
+      </div>
+      <div class="chk-row">
+        <label><input type="checkbox" id="onb-stories" checked /> Stories</label>
+        <label><input type="checkbox" id="onb-posts" checked /> Posts</label>
+        <label><input type="checkbox" id="onb-reels" /> Reels</label>
+        <label><input type="checkbox" id="onb-highlights" /> Destaques</label>
+      </div>
+      <button class="primary" id="btn-onb-start">Monitorar e baixar agora</button>
+    </div>
+
+    <div class="card" id="rings-card">
+      <div class="row between" style="margin-bottom:8px">
+        <strong style="font-size:14px">Perfis monitorados</strong>
+        <span class="stat-label" id="rings-summary"></span>
+      </div>
+      <div class="rings-bar" id="rings-bar"></div>
+    </div>
+
+    <div class="section-head">
       <div class="row">
-        <div class="video-prefs" id="video-prefs" title="Preferências salvas para os próximos vídeos">
+        <h2>Capturados recentemente</h2>
+        <div class="row" id="home-cat-tabs">
+          <button class="small active" data-cat="all">Todos</button>
+          <button class="small" data-cat="stories">Stories</button>
+          <button class="small" data-cat="posts">Posts</button>
+          <button class="small" data-cat="reels">Reels</button>
+          <button class="small" data-cat="highlights">Destaques</button>
+        </div>
+      </div>
+      <input type="search" id="home-search" placeholder="Filtrar por @perfil ou data..." style="width:230px" />
+    </div>
+    <div class="media-grid" id="home-grid"></div>
+  </section>
+
+  <!-- PROFILE PAGE (Option A: Header + toggles + category grid) -->
+  <section class="view-page" id="view-profile">
+    <button class="ghost small" id="btn-back-home" style="margin-bottom:6px">← Voltar para Novidades</button>
+    <div class="profile-hero" id="profile-hero"></div>
+    <div class="section-head" style="margin-top:8px">
+      <div class="row" id="profile-cat-tabs">
+        <button class="small active" data-cat="all">TODOS</button>
+        <button class="small" data-cat="stories">STORIES</button>
+        <button class="small" data-cat="posts">POSTS</button>
+        <button class="small" data-cat="reels">REELS</button>
+        <button class="small" data-cat="highlights">DESTAQUES</button>
+      </div>
+      <button class="small" id="btn-open-profile-triage">Abrir em Triagem Rápida (Split-View)</button>
+    </div>
+    <div class="media-grid" id="profile-grid"></div>
+  </section>
+
+  <!-- TRIAGE (Original fast Split-View) -->
+  <div class="triage-shell" id="view-triage">
+    <aside>
+      <div class="triage-topbar">
+        <div class="row" id="bucket-tabs">
+          <button data-bucket="pending" class="small active">Pendentes</button>
+          <button data-bucket="approved" class="small">Aprovados</button>
+          <button data-bucket="discarded" class="small">Descartados</button>
+        </div>
+        <div class="row" id="cat-tabs">
+          <button data-cat="all" class="small active">Todos</button>
+          <button data-cat="stories" class="small">Stories</button>
+          <button data-cat="posts" class="small">Posts</button>
+          <button data-cat="reels" class="small">Reels</button>
+          <button data-cat="highlights" class="small">Destaques</button>
+        </div>
+        <div class="row between">
+          <div class="bucket-size" id="bucket-size">Carregando...</div>
+          <button id="btn-refresh" class="small">Atualizar</button>
+        </div>
+        <button id="btn-empty-discarded" class="btn-empty small" style="display:none">Esvaziar descartados</button>
+      </div>
+      <div class="profiles-list" id="profiles"></div>
+      <div class="items-list" id="items"></div>
+    </aside>
+    <div class="splitter-v" id="splitter-v"></div>
+    <main class="triage-main">
+      <div class="stage" id="stage"><div class="empty">Selecione um perfil para começar.</div></div>
+      <div class="splitter-h" id="splitter-h" style="display:none"></div>
+      <div class="caption-box" id="caption" style="display:none"></div>
+      <div class="controls">
+        <div class="meta" id="meta">Nenhum item selecionado</div>
+        <div class="row">
           <button id="btn-autoplay" class="small">Autoplay</button>
           <button id="btn-loop" class="small">Loop</button>
-          <select id="sel-speed" class="small" title="Velocidade de reprodução">
+          <select id="sel-speed" class="small">
             <option value="1">1x</option>
             <option value="1.25">1.25x</option>
             <option value="1.5">1.5x</option>
             <option value="2">2x</option>
           </select>
+          <button id="btn-toggle-caption" class="small" style="display:none">Esconder legenda <span class="kbd">L</span></button>
+          <button id="btn-reveal" class="small">Abrir pasta <span class="kbd">O</span></button>
+          <button id="btn-prev" class="small">Anterior <span class="kbd">←</span></button>
+          <button id="btn-next" class="small">Próximo <span class="kbd">→</span></button>
+          <button id="btn-approve" class="btn-ok small">Aprovar <span class="kbd">A</span></button>
+          <button id="btn-discard" class="btn-bad small">Descartar <span class="kbd">D</span></button>
+          <button id="btn-undo" class="btn-undo small">Desfazer <span class="kbd">Z</span></button>
         </div>
-        <button id="btn-toggle-caption" class="small" style="display:none">Esconder legenda <span class="kbd">L</span></button>
-        <button id="btn-reveal" class="small" title="Mostrar arquivo no Windows Explorer">Abrir pasta <span class="kbd">O</span></button>
-        <button id="btn-prev">Anterior <span class="kbd">←</span></button>
-        <button id="btn-next">Próximo <span class="kbd">→</span></button>
-        <button id="btn-approve" class="btn-ok">Aprovar <span class="kbd">A</span></button>
-        <button id="btn-discard" class="btn-bad">Descartar <span class="kbd">D</span></button>
-        <button id="btn-undo" class="btn-undo">Desfazer <span class="kbd">Z</span></button>
+      </div>
+    </main>
+  </div>
+
+  <!-- CONFIG / PERFIS -->
+  <section class="view-page" id="view-config">
+    <div class="row between" style="margin-bottom:14px">
+      <h2 style="margin:0">Perfis &amp; Configuração v2</h2>
+      <div class="row">
+        <button id="btn-reload-cfg" class="small">Recarregar</button>
+        <button id="btn-save-cfg" class="primary small">Salvar config.json</button>
       </div>
     </div>
-    <section class="panel-view" id="view-diagnostics">
-      <div class="row between">
-        <h2 style="margin:0">Diagnóstico Operacional</h2>
-        <button id="btn-refresh-diag" class="small">Atualizar diagnóstico</button>
+    <div class="card" style="margin-bottom:14px">
+      <h3 style="margin:0 0 10px;font-size:15px">Adicionar Perfil</h3>
+      <div class="row">
+        <input type="text" id="cfg-new-username" placeholder="@usuario" />
+        <label><input type="checkbox" id="cfg-new-stories" checked /> Stories</label>
+        <label><input type="checkbox" id="cfg-new-posts" /> Posts</label>
+        <label><input type="checkbox" id="cfg-new-reels" /> Reels</label>
+        <label><input type="checkbox" id="cfg-new-highlights" /> Destaques</label>
+        <button id="btn-add-profile" class="small">Adicionar</button>
       </div>
-      <div id="diag-content" class="empty">Carregando diagnóstico...</div>
-    </section>
-    <section class="panel-view" id="view-config">
-      <div class="row between">
-        <h2 style="margin:0">Perfis &amp; Config v2</h2>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <h3 style="margin:0 0 10px;font-size:15px">Perfis Monitorados</h3>
+      <table>
+        <thead><tr><th>Username</th><th>Stories</th><th>Posts</th><th>Reels</th><th>Destaques</th><th></th></tr></thead>
+        <tbody id="cfg-profiles-body"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15px">Limites de Posts</h3>
+      <div class="row">
+        <label>Janela (dias): <input type="number" id="cfg-posts-lookback" min="1" max="30" style="width:74px" /></label>
+        <label>Máx. páginas: <input type="number" id="cfg-posts-pages" min="1" max="5" style="width:74px" /></label>
+        <label>Máx. itens/perfil: <input type="number" id="cfg-posts-items" min="1" max="100" style="width:74px" /></label>
+      </div>
+    </div>
+  </section>
+
+  <!-- DIAGNOSTICS -->
+  <section class="view-page" id="view-diagnostics">
+    <div class="row between" style="margin-bottom:14px">
+      <h2 style="margin:0">Diagnóstico Operacional</h2>
+      <button id="btn-refresh-diag" class="small">Atualizar diagnóstico</button>
+    </div>
+    <div id="diag-content" class="empty">Carregando diagnóstico...</div>
+  </section>
+
+  <!-- LIGHTBOX -->
+  <div class="lightbox" id="lightbox">
+    <div class="lightbox-card">
+      <div class="lightbox-media" id="lb-media"></div>
+      <div class="lightbox-foot">
+        <div id="lb-meta" class="meta"></div>
         <div class="row">
-          <button id="btn-reload-cfg" class="small">Recarregar</button>
-          <button id="btn-save-cfg" class="btn-ok">Salvar config.json</button>
+          <button class="small" id="lb-reveal">Abrir pasta</button>
+          <button class="btn-ok small" id="lb-approve">Aprovar</button>
+          <button class="btn-bad small" id="lb-discard">Descartar</button>
+          <button class="small" id="lb-close">Fechar</button>
         </div>
       </div>
-      <div class="card">
-        <h2>Adicionar Perfil</h2>
-        <div class="row">
-          <input type="text" id="cfg-new-username" placeholder="@usuario" />
-          <label><input type="checkbox" id="cfg-new-stories" checked /> Stories</label>
-          <label><input type="checkbox" id="cfg-new-posts" /> Posts</label>
-          <label><input type="checkbox" id="cfg-new-reels" /> Reels</label>
-          <label><input type="checkbox" id="cfg-new-highlights" /> Destaques</label>
-          <button id="btn-add-profile">Adicionar</button>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Perfis Monitorados</h2>
-        <table>
-          <thead><tr><th>Username</th><th>Stories</th><th>Posts</th><th>Reels</th><th>Destaques</th><th></th></tr></thead>
-          <tbody id="cfg-profiles-body"></tbody>
-        </table>
-      </div>
-      <div class="card">
-        <h2>Limites de Posts</h2>
-        <div class="row">
-          <label>Janela (dias): <input type="number" id="cfg-posts-lookback" min="1" max="30" style="width:72px" /></label>
-          <label>Máx. páginas: <input type="number" id="cfg-posts-pages" min="1" max="5" style="width:72px" /></label>
-          <label>Máx. itens/perfil: <input type="number" id="cfg-posts-items" min="1" max="100" style="width:72px" /></label>
-        </div>
-      </div>
-    </section>
-  </main>
+      <div class="lightbox-cap" id="lb-caption" style="display:none"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
+
   <script>
     const PAGE_SIZE = 150;
     const savedVol = Number(localStorage.getItem("curacao_video_volume"));
     const state = {
-      view: "library", cfgData: null,
+      view: "home", cfgExists: false, cfgData: null,
+      homeCat: "all", homeSearch: "", homeItems: [], feedProfiles: [],
+      selectedProfilePage: "", profileCat: "all", profileItems: [],
+      lbItem: null, runPolling: null, wasRunning: false,
       bucket: "pending", category: "all", profile: "", profiles: [], items: [],
       bucketBytes: 0, idx: 0, visibleLimit: PAGE_SIZE, currentCaption: "",
       captionHidden: localStorage.getItem("curacao_caption_hidden") === "1",
       autoplay: localStorage.getItem("curacao_autoplay") === "1",
       loop: localStorage.getItem("curacao_loop") === "1",
       muted: localStorage.getItem("curacao_video_muted") === "1",
-      volume: Number.isFinite(savedVol) && localStorage.getItem("curacao_video_volume") !== null
-        ? Math.min(1, Math.max(0, savedVol))
-        : 1,
+      volume: Number.isFinite(savedVol) && localStorage.getItem("curacao_video_volume") !== null ? Math.min(1, Math.max(0, savedVol)) : 1,
       speed: Number(localStorage.getItem("curacao_video_speed")) || 1,
     };
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const fmtSize = (bytes) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(2)} MB`;
+    const mediaUrl = (it) => `/media/${encodeURIComponent(it.bucket)}/${it.relpath.split("/").map(encodeURIComponent).join("/")}`;
+    const validHandle = (raw) => {
+      const clean = String(raw || "").trim().replace(/^@+/, "");
+      return /^[A-Za-z0-9._]{1,30}$/.test(clean) && !clean.includes("..") && clean !== "." ? clean : "";
+    };
 
     let toastTimer = null;
     function showToast(msg) {
-      const el = $("toast");
-      el.textContent = msg;
-      el.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove("show"), 1900);
+      const el = $("toast"); el.textContent = msg; el.classList.add("show");
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
     }
 
+    function applyTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem("mi_theme", theme);
+      $("btn-theme").textContent = theme === "dark" ? "☀️" : "🌙";
+    }
+    applyTheme(localStorage.getItem("mi_theme") || "light");
+    $("btn-theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+    function switchView(view) {
+      state.view = view;
+      document.body.classList.toggle("in-triage", view === "triage");
+      document.querySelectorAll("#view-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
+      $("view-home").classList.toggle("active", view === "home");
+      $("view-profile").classList.toggle("active", view === "profile");
+      $("view-triage").classList.toggle("active", view === "triage");
+      $("view-config").classList.toggle("active", view === "config");
+      $("view-diagnostics").classList.toggle("active", view === "diagnostics");
+      if (view === "home") loadHome();
+      if (view === "profile") loadProfilePage();
+      if (view === "triage") loadTriage();
+      if (view === "config") loadConfig();
+      if (view === "diagnostics") loadDiagnostics();
+    }
+
+    async function loadConfigData() {
+      const res = await fetch("/api/config");
+      const data = await res.json();
+      if (!res.ok) return null;
+      state.cfgExists = Boolean(data.exists);
+      state.cfgData = data.config || { version: 2, profiles: [], posts: {} };
+      return state.cfgData;
+    }
+
+    async function persistConfig(cfg, successMsg = "config.json salvo") {
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cfg),
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(`Erro: ${data.error || "config inválida"}`); return false; }
+      state.cfgExists = true;
+      showToast(successMsg);
+      return true;
+    }
+
+    async function addProfileQuick(raw, cats = { stories: true, posts: false, reels: false, highlights: false }, runAfter = false) {
+      const username = validHandle(raw);
+      if (!username) { showToast("Handle inválido (use apenas letras, números, . e _)"); return; }
+      const cfg = state.cfgData || (await loadConfigData()) || { version: 2, profiles: [], posts: {} };
+      cfg.profiles = Array.isArray(cfg.profiles) ? cfg.profiles : [];
+      if (!cfg.profiles.some((p) => p.username.toLowerCase() === username.toLowerCase())) {
+        cfg.profiles.push({ username, ...cats });
+      }
+      const ok = await persistConfig(cfg, `@${username} adicionado!`);
+      if (!ok) return;
+      state.cfgData = cfg;
+      $("quick-username").value = "";
+      if (runAfter) await triggerRunNow();
+      if (state.view === "home") loadHome();
+      else if (state.view === "config") renderConfigForm();
+    }
+
+    /* Background Run */
+    async function triggerRunNow() {
+      const btn = $("btn-run-now");
+      btn.disabled = true;
+      const res = await fetch("/api/run", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        showToast("Coleta já em andamento...");
+        pollRunStatus();
+        return;
+      }
+      if (!res.ok) {
+        btn.disabled = false;
+        showToast(data.error || "Não foi possível iniciar a coleta");
+        return;
+      }
+      showToast("Coleta iniciada em segundo plano");
+      pollRunStatus();
+    }
+
+    async function pollRunStatus() {
+      try {
+        const res = await fetch("/api/run-status");
+        const st = await res.json();
+        const el = $("run-status");
+        const btn = $("btn-run-now");
+        if (st.running) {
+          state.wasRunning = true;
+          btn.disabled = true;
+          el.className = "run-status running";
+          el.textContent = "Baixando...";
+          clearTimeout(state.runPolling);
+          state.runPolling = setTimeout(pollRunStatus, 2500);
+          return;
+        }
+        btn.disabled = false;
+        if (state.wasRunning) {
+          state.wasRunning = false;
+          if (st.error || (st.exit_code !== null && st.exit_code !== 0)) {
+            el.className = "run-status err";
+            el.textContent = "Erro na coleta";
+            showToast(st.error || `Coleta finalizou com código ${st.exit_code}`);
+          } else {
+            el.className = "run-status ok";
+            el.textContent = "Coleta concluída";
+            showToast("Coleta concluída! Lista atualizada.");
+          }
+          if (state.view === "home") loadHome(true);
+          if (state.view === "profile") loadProfilePage(true);
+          if (state.view === "triage") loadTriage(true);
+        }
+      } catch {
+        $("btn-run-now").disabled = false;
+      }
+    }
+
+    /* Home View (Combo B) */
+    async function loadHome(refresh = false) {
+      await loadConfigData();
+      const qs = new URLSearchParams({ bucket: "pending", category: state.homeCat, q: state.homeSearch, limit: "48" });
+      if (refresh) qs.set("refresh", "1");
+      const res = await fetch(`/api/feed?${qs}`);
+      const data = await res.json();
+      state.feedProfiles = data.profiles || [];
+      state.homeItems = data.items || [];
+      renderHome();
+    }
+
+    function renderHome() {
+      const configured = Array.isArray(state.cfgData?.profiles) ? state.cfgData.profiles : [];
+      const showOnb = !state.cfgExists || configured.length === 0;
+      $("onboarding-card").style.display = showOnb ? "block" : "none";
+      $("rings-card").style.display = showOnb ? "none" : "block";
+
+      const counts = Object.fromEntries(state.feedProfiles.map((p) => [p.profile.toLowerCase(), p.count]));
+      const names = configured.map((p) => p.username);
+      for (const p of state.feedProfiles) {
+        if (!names.some((n) => n.toLowerCase() === p.profile.toLowerCase())) names.push(p.profile);
+      }
+      const totalFiles = state.feedProfiles.reduce((a, p) => a + p.count, 0);
+      $("rings-summary").textContent = `${names.length} perfil(is) · ${totalFiles} pendente(s)`;
+
+      const ringsHtml = [
+        `<div class="ring-item" id="ring-add-btn"><div class="ring-outer add-ring">+</div><span class="ring-label">Novo perfil</span></div>`,
+        ...names.map((name) => {
+          const count = counts[name.toLowerCase()] || 0;
+          const initial = esc(name.charAt(0).toUpperCase() || "@");
+          return `<div class="ring-item" data-open-profile="${esc(name)}">
+            <div class="ring-outer ${count ? "" : "empty-ring"}">
+              <div class="ring-inner">${initial}</div>
+              ${count ? `<span class="ring-badge">${count}</span>` : ""}
+            </div>
+            <span class="ring-label">@${esc(name)}</span>
+          </div>`;
+        }),
+      ].join("");
+      $("rings-bar").innerHTML = ringsHtml;
+      $("ring-add-btn").onclick = () => $("quick-username").focus();
+      $("home-grid").innerHTML = renderCards(state.homeItems, "Nenhuma mídia capturada neste filtro ainda.");
+    }
+
+    function renderCards(items, emptyMsg) {
+      if (!items.length) return `<div class="empty" style="grid-column:1/-1">${esc(emptyMsg)}</div>`;
+      return items.map((it, i) => {
+        const url = mediaUrl(it);
+        const mediaEl = it.kind === "video"
+          ? `<video src="${url}#t=0.5" muted preload="metadata" playsinline></video><span class="play-badge">▶</span>`
+          : `<img src="${url}" alt="${esc(it.filename)}" loading="lazy" />`;
+        return `<div class="media-card" data-idx="${i}">
+          <div class="thumb-wrap" data-lb-idx="${i}">
+            ${mediaEl}
+            <span class="cat-badge">${esc(it.category)}</span>
+          </div>
+          <div class="card-foot">
+            <div class="card-info">
+              <div class="card-user">@${esc(it.profile)}</div>
+              <div class="card-date">${esc(it.date)}</div>
+            </div>
+            <div class="card-acts">
+              <button class="icon-btn ok" title="Aprovar" data-act="approved" data-rel="${esc(it.relpath)}" data-b="${esc(it.bucket)}">✓</button>
+              <button class="icon-btn bad" title="Descartar" data-act="discarded" data-rel="${esc(it.relpath)}" data-b="${esc(it.bucket)}">✕</button>
+            </div>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    /* Profile Page (Option A) */
+    function openProfilePage(username) {
+      state.selectedProfilePage = username;
+      state.profileCat = "all";
+      document.querySelectorAll("#profile-cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === "all"));
+      switchView("profile");
+    }
+
+    async function loadProfilePage(refresh = false) {
+      if (!state.selectedProfilePage) { switchView("home"); return; }
+      await loadConfigData();
+      const qs = new URLSearchParams({ bucket: "pending", category: state.profileCat, profile: state.selectedProfilePage, limit: "60" });
+      if (refresh) qs.set("refresh", "1");
+      const res = await fetch(`/api/feed?${qs}`);
+      const data = await res.json();
+      state.profileItems = data.items || [];
+      renderProfilePage();
+    }
+
+    function renderProfilePage() {
+      const name = state.selectedProfilePage;
+      const list = Array.isArray(state.cfgData?.profiles) ? state.cfgData.profiles : [];
+      const entry = list.find((p) => p.username.toLowerCase() === name.toLowerCase());
+      const toggles = entry ? [
+        ["stories", "Stories"], ["posts", "Posts"], ["reels", "Reels"], ["highlights", "Destaques"]
+      ].map(([key, label]) => `<button class="chip-toggle ${entry[key] ? "on" : ""}" data-toggle-cat="${key}">${label} ${entry[key] ? "✓" : ""}</button>`).join("") : "";
+      $("profile-hero").innerHTML = `
+        <div class="profile-avatar-lg"><div class="ring-inner">${esc(name.charAt(0).toUpperCase())}</div></div>
+        <div class="profile-meta-main">
+          <h1>@${esc(name)} ${entry ? `<span class="status-pill">Monitorando</span>` : ""}</h1>
+          <div class="profile-stats"><strong>${state.profileItems.length}</strong> mídia(s) exibida(s) em <strong>${esc(state.profileCat)}</strong></div>
+          <div class="row">${toggles}</div>
+        </div>`;
+      $("profile-grid").innerHTML = renderCards(state.profileItems, "Nenhuma mídia pendente para este perfil.");
+    }
+
+    /* Quick card move + Lightbox */
+    async function moveItem(fromBucket, relpath, toBucket, refreshView = true) {
+      const res = await fetch("/api/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from_bucket: fromBucket, relpath, to_bucket: toBucket }),
+      });
+      if (!res.ok) { showToast("Erro ao mover arquivo"); return false; }
+      showToast(toBucket === "approved" ? "Aprovado ✓" : "Descartado");
+      if (refreshView) {
+        if (state.view === "home") loadHome();
+        else if (state.view === "profile") loadProfilePage();
+        else if (state.view === "triage") loadTriage();
+      }
+      return true;
+    }
+
+    async function openLightbox(item) {
+      state.lbItem = item;
+      const url = mediaUrl(item);
+      $("lb-media").innerHTML = item.kind === "video"
+        ? `<video src="${url}" controls autoplay playsinline></video>`
+        : `<img src="${url}" alt="${esc(item.filename)}" />`;
+      $("lb-meta").innerHTML = `<strong>@${esc(item.profile)}</strong> · ${esc(item.category)} · ${esc(item.date)}`;
+      $("lb-caption").style.display = "none";
+      $("lightbox").classList.add("open");
+      if (item.category === "posts" || item.category === "reels") {
+        const res = await fetch(`/api/caption?${new URLSearchParams({ bucket: item.bucket, relpath: item.relpath })}`);
+        const data = await res.json();
+        if (data.caption && state.lbItem?.relpath === item.relpath) {
+          $("lb-caption").textContent = data.caption;
+          $("lb-caption").style.display = "block";
+        }
+      }
+    }
+    function closeLightbox() { $("lightbox").classList.remove("open"); $("lb-media").innerHTML = ""; state.lbItem = null; }
+
+    /* Triage Split-View */
     const savedSidebarW = Number(localStorage.getItem("curacao_sidebar_w"));
-    if (savedSidebarW >= 220 && savedSidebarW <= 800) {
-      document.documentElement.style.setProperty("--sidebar-w", `${savedSidebarW}px`);
-    }
+    if (savedSidebarW >= 220 && savedSidebarW <= 800) document.documentElement.style.setProperty("--sidebar-w", `${savedSidebarW}px`);
     const savedCaptionH = Number(localStorage.getItem("curacao_caption_h"));
-    if (savedCaptionH >= 48 && savedCaptionH <= 600) {
-      document.documentElement.style.setProperty("--caption-h", `${savedCaptionH}px`);
-    }
+    if (savedCaptionH >= 48 && savedCaptionH <= 600) document.documentElement.style.setProperty("--caption-h", `${savedCaptionH}px`);
 
     function bindSplitters() {
       const sv = $("splitter-v");
       sv.addEventListener("pointerdown", (e) => {
-        sv.classList.add("dragging");
-        sv.setPointerCapture(e.pointerId);
+        sv.classList.add("dragging"); sv.setPointerCapture(e.pointerId);
         const onMove = (ev) => {
           const w = Math.min(Math.max(220, ev.clientX), Math.min(800, window.innerWidth - 320));
           document.documentElement.style.setProperty("--sidebar-w", `${w}px`);
           localStorage.setItem("curacao_sidebar_w", String(Math.round(w)));
         };
-        const onUp = () => {
-          sv.classList.remove("dragging");
-          sv.removeEventListener("pointermove", onMove);
-          sv.removeEventListener("pointerup", onUp);
-        };
-        sv.addEventListener("pointermove", onMove);
-        sv.addEventListener("pointerup", onUp);
+        const onUp = () => { sv.classList.remove("dragging"); sv.removeEventListener("pointermove", onMove); sv.removeEventListener("pointerup", onUp); };
+        sv.addEventListener("pointermove", onMove); sv.addEventListener("pointerup", onUp);
       });
-
       const sh = $("splitter-h");
       sh.addEventListener("pointerdown", (e) => {
-        sh.classList.add("dragging");
-        sh.setPointerCapture(e.pointerId);
-        const startY = e.clientY;
-        const startH = $("caption").getBoundingClientRect().height;
+        sh.classList.add("dragging"); sh.setPointerCapture(e.pointerId);
+        const startY = e.clientY; const startH = $("caption").getBoundingClientRect().height;
         const onMove = (ev) => {
           const h = Math.min(Math.max(48, startH + (startY - ev.clientY)), Math.round(window.innerHeight * 0.6));
           document.documentElement.style.setProperty("--caption-h", `${h}px`);
           localStorage.setItem("curacao_caption_h", String(Math.round(h)));
         };
-        const onUp = () => {
-          sh.classList.remove("dragging");
-          sh.removeEventListener("pointermove", onMove);
-          sh.removeEventListener("pointerup", onUp);
-        };
-        sh.addEventListener("pointermove", onMove);
-        sh.addEventListener("pointerup", onUp);
+        const onUp = () => { sh.classList.remove("dragging"); sh.removeEventListener("pointermove", onMove); sh.removeEventListener("pointerup", onUp); };
+        sh.addEventListener("pointermove", onMove); sh.addEventListener("pointerup", onUp);
       });
     }
 
-    async function load(refresh = false, toastMsg = "") {
+    async function loadTriage(refresh = false, toastMsg = "") {
       const qs = new URLSearchParams({ bucket: state.bucket, category: state.category, profile: state.profile });
       if (refresh) qs.set("refresh", "1");
       const res = await fetch(`/api/items?${qs}`);
@@ -312,20 +825,17 @@
       state.items = payload.items || [];
       if (state.idx >= state.items.length) state.idx = Math.max(0, state.items.length - 1);
       if (state.idx >= state.visibleLimit) state.visibleLimit = state.idx + PAGE_SIZE;
-      renderAll();
+      renderTriageAll();
       if (toastMsg) showToast(toastMsg);
     }
 
     function applyCaptionVisibility() {
-      const hasCaption = Boolean(state.currentCaption);
-      const toggleBtn = $("btn-toggle-caption");
-      const box = $("caption");
-      const sh = $("splitter-h");
-      toggleBtn.style.display = hasCaption ? "inline-block" : "none";
-      toggleBtn.innerHTML = `${state.captionHidden ? "Mostrar legenda" : "Esconder legenda"} <span class="kbd">L</span>`;
-      const show = hasCaption && !state.captionHidden;
-      box.style.display = show ? "block" : "none";
-      sh.style.display = show ? "block" : "none";
+      const hasCap = Boolean(state.currentCaption);
+      $("btn-toggle-caption").style.display = hasCap ? "inline-block" : "none";
+      $("btn-toggle-caption").innerHTML = `${state.captionHidden ? "Mostrar legenda" : "Esconder legenda"} <span class="kbd">L</span>`;
+      const show = hasCap && !state.captionHidden && state.view === "triage";
+      $("caption").style.display = show ? "block" : "none";
+      $("splitter-h").style.display = show ? "block" : "none";
     }
 
     function renderItemsList() {
@@ -339,73 +849,40 @@
         </div>`;
       }).join("");
       const remaining = state.items.length - shown.length;
-      if (remaining > 0) {
-        html += `<button id="btn-load-more" class="small load-more">Mostrar mais (${remaining} restante(s))</button>`;
-      }
-      $("items").innerHTML = html || `<div class="empty" style="padding:12px">Fila vazia</div>`;
-      const moreBtn = $("btn-load-more");
-      if (moreBtn) {
-        moreBtn.onclick = () => {
-          state.visibleLimit += PAGE_SIZE;
-          renderItemsList();
-        };
-      }
+      if (remaining > 0) html += `<button id="btn-load-more" class="small load-more">Mostrar mais (${remaining} restante(s))</button>`;
+      $("items").innerHTML = html || `<div class="empty">Fila vazia</div>`;
+      if ($("btn-load-more")) $("btn-load-more").onclick = () => { state.visibleLimit += PAGE_SIZE; renderItemsList(); };
     }
 
-    function renderAll() {
+    function renderTriageAll() {
       const totalCount = state.profiles.reduce((acc, p) => acc + p.count, 0);
       $("bucket-size").textContent = `${totalCount} arquivo(s) · ${fmtSize(state.bucketBytes)}`;
-      const emptyBtn = $("btn-empty-discarded");
-      emptyBtn.style.display = state.bucket === "discarded" && totalCount > 0 ? "block" : "none";
-      emptyBtn.textContent = `Esvaziar descartados (${fmtSize(state.bucketBytes)})`;
-
+      $("btn-empty-discarded").style.display = state.bucket === "discarded" && totalCount > 0 ? "block" : "none";
+      $("btn-empty-discarded").textContent = `Esvaziar descartados (${fmtSize(state.bucketBytes)})`;
       $("profiles").innerHTML = state.profiles.map((p) =>
         `<div class="profile-item ${p.profile === state.profile ? "selected" : ""}" data-profile="${esc(p.profile)}">
-          <span>${esc(p.profile)}</span><span class="badge">${p.count}</span>
+          <span>@${esc(p.profile)}</span><span class="badge">${p.count}</span>
         </div>`
-      ).join("") || `<div class="empty" style="padding:12px">Sem itens</div>`;
-
+      ).join("") || `<div class="empty">Sem itens</div>`;
       renderItemsList();
       renderStage();
-      scrollSelectedIntoView();
-    }
-
-    function scrollSelectedIntoView() {
-      const el = $("items").querySelector(`.media-item[data-idx="${state.idx}"]`);
-      if (el) el.scrollIntoView({ block: "nearest" });
     }
 
     function selectIndex(newIdx) {
       if (newIdx < 0 || newIdx >= state.items.length) return;
-      if (newIdx >= state.visibleLimit) {
-        state.visibleLimit = newIdx + PAGE_SIZE;
-        state.idx = newIdx;
-        renderItemsList();
-      } else {
-        const prev = $("items").querySelector(".media-item.selected");
-        if (prev) prev.classList.remove("selected");
-        state.idx = newIdx;
-        const curr = $("items").querySelector(`.media-item[data-idx="${state.idx}"]`);
-        if (curr) curr.classList.add("selected");
-      }
+      state.idx = newIdx;
+      renderItemsList();
       renderStage();
-      scrollSelectedIntoView();
     }
 
     async function loadCaption(it) {
       if (!it || (it.category !== "posts" && it.category !== "reels")) {
-        state.currentCaption = "";
-        $("caption").textContent = "";
-        applyCaptionVisibility();
-        return;
+        state.currentCaption = ""; $("caption").textContent = ""; applyCaptionVisibility(); return;
       }
-      const qs = new URLSearchParams({ bucket: it.bucket, relpath: it.relpath });
-      const res = await fetch(`/api/caption?${qs}`);
+      const res = await fetch(`/api/caption?${new URLSearchParams({ bucket: it.bucket, relpath: it.relpath })}`);
       const payload = await res.json();
       if (state.items[state.idx]?.relpath !== it.relpath) return;
-      state.currentCaption = payload.caption || "";
-      $("caption").textContent = state.currentCaption;
-      applyCaptionVisibility();
+      state.currentCaption = payload.caption || ""; $("caption").textContent = state.currentCaption; applyCaptionVisibility();
     }
 
     function applyVideoPrefsUi() {
@@ -416,227 +893,55 @@
       $("sel-speed").value = String(state.speed);
     }
 
-    function bindVideoElement(video) {
-      video.autoplay = state.autoplay;
-      video.loop = state.loop;
-      video.muted = state.muted;
-      video.volume = state.volume;
-      video.playbackRate = state.speed;
-      video.addEventListener("error", () => {
-        $("stage").innerHTML = `<div class="empty">Não deu para reproduzir este vídeo.<br>Aperte <strong>O</strong> para abrir na pasta.</div>`;
-      });
-      video.addEventListener("volumechange", () => {
-        state.muted = video.muted;
-        state.volume = video.volume;
-        localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
-        localStorage.setItem("curacao_video_volume", String(state.volume));
-      });
-      if (state.autoplay) {
-        video.play().catch(() => {});
-      }
-    }
-
     function renderStage() {
       const it = state.items[state.idx];
       if (!it) {
         $("stage").innerHTML = `<div class="empty">Nenhum arquivo neste filtro.</div>`;
-        $("meta").textContent = "0 itens";
-        state.currentCaption = "";
-        applyCaptionVisibility();
-        return;
+        $("meta").textContent = "0 itens"; state.currentCaption = ""; applyCaptionVisibility(); return;
       }
-      const url = `/media/${encodeURIComponent(it.bucket)}/${it.relpath.split("/").map(encodeURIComponent).join("/")}`;
+      const url = mediaUrl(it);
       if (it.kind === "video") {
         $("stage").innerHTML = `<video src="${url}" controls preload="metadata" playsinline></video>`;
-        bindVideoElement($("stage").querySelector("video"));
+        const video = $("stage").querySelector("video");
+        video.autoplay = state.autoplay; video.loop = state.loop; video.muted = state.muted;
+        video.volume = state.volume; video.playbackRate = state.speed;
+        video.addEventListener("volumechange", () => {
+          state.muted = video.muted; state.volume = video.volume;
+          localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
+          localStorage.setItem("curacao_video_volume", String(state.volume));
+        });
+        if (state.autoplay) video.play().catch(() => {});
       } else {
         $("stage").innerHTML = `<img src="${url}" alt="${esc(it.filename)}" />`;
       }
-      const mb = (it.size_bytes / (1024 * 1024)).toFixed(2);
-      $("meta").innerHTML = `<strong>${esc(it.profile)}</strong> · ${esc(it.category)} · ${esc(it.date)} · ${mb} MB (${state.idx + 1}/${state.items.length})`;
+      $("meta").innerHTML = `<strong>@${esc(it.profile)}</strong> · ${esc(it.category)} · ${esc(it.date)} (${state.idx + 1}/${state.items.length})`;
       loadCaption(it);
     }
 
     async function moveCurrent(toBucket) {
       const it = state.items[state.idx];
       if (!it || it.bucket === toBucket) return;
-      const res = await fetch("/api/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from_bucket: it.bucket, relpath: it.relpath, to_bucket: toBucket }),
-      });
-      if (!res.ok) { showToast("Erro ao mover arquivo"); return; }
-      const label = toBucket === "approved" ? "Aprovado ✓" : "Descartado";
-      await load(false, label);
+      await moveItem(it.bucket, it.relpath, toBucket, true);
     }
 
     async function undo() {
       const res = await fetch("/api/undo", { method: "POST" });
       const data = await res.json();
-      await load(false, data.undone ? "Desfeito" : "Nada para desfazer");
+      await loadTriage(false, data.undone ? "Desfeito" : "Nada para desfazer");
     }
 
-    async function revealCurrent() {
-      const it = state.items[state.idx];
-      if (!it) return;
+    async function revealItem(bucket, relpath) {
       const res = await fetch("/api/reveal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bucket: it.bucket, relpath: it.relpath }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bucket, relpath }),
       });
       showToast(res.ok ? "Aberto no Explorer" : "Não foi possível abrir pasta");
     }
 
-    async function emptyDiscarded() {
-      const totalCount = state.profiles.reduce((acc, p) => acc + p.count, 0);
-      if (!confirm(`Apagar definitivamente ${totalCount} arquivo(s) em descartados/ (${fmtSize(state.bucketBytes)})?`)) return;
-      const res = await fetch("/api/empty-discarded", { method: "POST" });
-      const data = await res.json();
-      await load(false, `${data.deleted || 0} arquivo(s) removidos`);
-    }
-
-    function toggleCaption() {
-      if (!state.currentCaption) return;
-      state.captionHidden = !state.captionHidden;
-      localStorage.setItem("curacao_caption_hidden", state.captionHidden ? "1" : "0");
-      applyCaptionVisibility();
-    }
-
-    function toggleMute() {
-      state.muted = !state.muted;
-      localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
-      const video = $("stage").querySelector("video");
-      if (video) video.muted = state.muted;
-      showToast(state.muted ? "Mudo" : "Som ligado");
-    }
-
-    $("btn-autoplay").onclick = () => {
-      state.autoplay = !state.autoplay;
-      localStorage.setItem("curacao_autoplay", state.autoplay ? "1" : "0");
-      applyVideoPrefsUi();
-      showToast(state.autoplay ? "Autoplay ligado" : "Autoplay desligado");
-    };
-    $("btn-loop").onclick = () => {
-      state.loop = !state.loop;
-      localStorage.setItem("curacao_loop", state.loop ? "1" : "0");
-      const video = $("stage").querySelector("video");
-      if (video) video.loop = state.loop;
-      applyVideoPrefsUi();
-      showToast(state.loop ? "Loop ligado" : "Loop desligado");
-    };
-    $("sel-speed").onchange = (e) => {
-      state.speed = Number(e.target.value) || 1;
-      localStorage.setItem("curacao_video_speed", String(state.speed));
-      const video = $("stage").querySelector("video");
-      if (video) video.playbackRate = state.speed;
-      showToast(`Velocidade: ${state.speed}x`);
-    };
-
-    $("bucket-tabs").addEventListener("click", (e) => {
-      const b = e.target.closest("button")?.dataset.bucket;
-      if (!b) return;
-      state.bucket = b; state.idx = 0; state.visibleLimit = PAGE_SIZE;
-      document.querySelectorAll("#bucket-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.bucket === b));
-      load();
-    });
-    $("cat-tabs").addEventListener("click", (e) => {
-      const c = e.target.closest("button")?.dataset.cat;
-      if (!c) return;
-      state.category = c; state.idx = 0; state.visibleLimit = PAGE_SIZE;
-      document.querySelectorAll("#cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === c));
-      load();
-    });
-    $("profiles").addEventListener("click", (e) => {
-      const p = e.target.closest(".profile-item")?.dataset.profile;
-      if (!p) return;
-      state.profile = p; state.idx = 0; state.visibleLimit = PAGE_SIZE; load();
-    });
-    $("items").addEventListener("click", (e) => {
-      const i = e.target.closest(".media-item")?.dataset.idx;
-      if (i === undefined) return;
-      selectIndex(Number(i));
-    });
-    $("btn-prev").onclick = () => selectIndex(state.idx - 1);
-    $("btn-next").onclick = () => selectIndex(state.idx + 1);
-    $("btn-approve").onclick = () => moveCurrent("approved");
-    $("btn-discard").onclick = () => moveCurrent("discarded");
-    $("btn-undo").onclick = undo;
-    $("btn-reveal").onclick = revealCurrent;
-    $("btn-refresh").onclick = () => load(true, "Lista atualizada");
-    $("btn-empty-discarded").onclick = emptyDiscarded;
-    $("btn-toggle-caption").onclick = toggleCaption;
-
-    function switchView(view) {
-      state.view = view;
-      document.querySelectorAll("#view-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
-      const isLib = view === "library";
-      document.querySelectorAll(".library-only").forEach((el) => { el.style.display = isLib ? "" : "none"; });
-      $("stage").style.display = isLib ? "flex" : "none";
-      $("library-controls").style.display = isLib ? "flex" : "none";
-      if (!isLib) {
-        $("caption").style.display = "none";
-        $("splitter-h").style.display = "none";
-      } else {
-        applyCaptionVisibility();
-      }
-      $("view-diagnostics").classList.toggle("active", view === "diagnostics");
-      $("view-config").classList.toggle("active", view === "config");
-      if (view === "diagnostics") loadDiagnostics();
-      if (view === "config") loadConfig();
-    }
-
-    async function loadDiagnostics() {
-      const box = $("diag-content");
-      const res = await fetch("/api/diagnostics");
-      const data = await res.json();
-      if (!res.ok) {
-        box.innerHTML = `<div class="card err-box">${esc(data.error || "Erro ao carregar diagnóstico")}</div>`;
-        return;
-      }
-      const latest = data.latest_run || {};
-      const posts = latest.posts;
-      const reels = latest.reels;
-      const highlights = latest.highlights;
-      const providers = data.provider_availability || {};
-      const errors = data.recent_errors || [];
-      const provRows = Object.entries(providers).map(([name, st]) => {
-        const pct = Number(st.availability_pct || 0);
-        const cls = pct >= 80 ? "" : pct >= 50 ? "warn" : "bad";
-        return `<tr>
-          <td><strong>${esc(name)}</strong></td>
-          <td><div class="bar-bg"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div></td>
-          <td>${pct.toFixed(1)}%</td>
-          <td>ok=${st.ok} · empty=${st.empty} · err=${st.errors}</td>
-        </tr>`;
-      }).join("") || `<tr><td colspan="4" class="empty">Sem dados de execução ainda.</td></tr>`;
-      const errHtml = errors.length
-        ? errors.map((e) => `<div class="err-box">[${esc(e.category)}] @${esc(e.username)}: ${esc(e.error)}</div>`).join("")
-        : `<div class="stat-label">Nenhum erro registrado no último relatório.</div>`;
-      box.className = "";
-      box.innerHTML = `
-        <div class="grid-cards">
-          <div class="card"><div class="stat-label">Perfis</div><div class="stat-val">${data.profiles_count || 0}</div></div>
-          <div class="card"><div class="stat-label">Stories (último run)</div><div class="stat-val">${latest.downloaded || 0} novos / ${latest.failed_downloads || 0} falhas</div></div>
-          <div class="card"><div class="stat-label">Posts (último run)</div><div class="stat-val">${posts ? `${posts.downloaded_posts} posts / ${posts.downloaded_media} mídias` : "—"}</div></div>
-          <div class="card"><div class="stat-label">Reels (último run)</div><div class="stat-val">${reels ? `${reels.downloaded_reels} novos / ${reels.failed_downloads} falhas` : "—"}</div></div>
-          <div class="card"><div class="stat-label">Destaques (último run)</div><div class="stat-val">${highlights ? `${highlights.downloaded_albums} álbuns / ${highlights.downloaded_media} mídias` : "—"}</div></div>
-          <div class="card"><div class="stat-label">Armazenamento</div><div class="stat-val">${esc(data.storage?.downloads_human || "0 B")}</div></div>
-        </div>
-        <div class="card" style="margin-top:12px">
-          <h2>Disponibilidade dos Providers</h2>
-          <table><thead><tr><th>Provider</th><th>Saúde</th><th>%</th><th>Detalhes</th></tr></thead><tbody>${provRows}</tbody></table>
-        </div>
-        <div class="card" style="margin-top:12px">
-          <h2>Erros Recentes</h2>
-          ${errHtml}
-        </div>`;
-    }
-
+    /* Config / Diagnostics */
     async function loadConfig() {
-      const res = await fetch("/api/config");
-      const data = await res.json();
-      if (!res.ok) { showToast(data.error || "Erro ao ler config"); return; }
-      state.cfgData = data.config || { version: 2, profiles: [], posts: {} };
+      const cfg = await loadConfigData();
+      if (!cfg) { showToast("Erro ao ler config"); return; }
       renderConfigForm();
     }
 
@@ -646,9 +951,8 @@
       $("cfg-posts-lookback").value = posts.lookback_days ?? 3;
       $("cfg-posts-pages").value = posts.max_pages ?? 1;
       $("cfg-posts-items").value = posts.max_items_per_profile ?? 30;
-      const body = $("cfg-profiles-body");
       const list = Array.isArray(cfg.profiles) ? cfg.profiles : [];
-      body.innerHTML = list.map((p, idx) => `
+      $("cfg-profiles-body").innerHTML = list.map((p, idx) => `
         <tr data-idx="${idx}">
           <td>@${esc(p.username)}</td>
           <td><input type="checkbox" class="cfg-chk-stories" ${p.stories ? "checked" : ""} /></td>
@@ -660,10 +964,7 @@
     }
 
     async function saveConfig() {
-      if (!state.cfgData) {
-        showToast("Configuração não carregada");
-        return;
-      }
+      if (!state.cfgData) { showToast("Configuração não carregada"); return; }
       const cfg = state.cfgData;
       cfg.posts = {
         ...(cfg.posts || {}),
@@ -671,48 +972,165 @@
         max_pages: Number($("cfg-posts-pages").value),
         max_items_per_profile: Number($("cfg-posts-items").value),
       };
-      const res = await fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(cfg),
-      });
-      const data = await res.json();
-      if (!res.ok) { showToast(`Erro: ${data.error || "config inválida"}`); return; }
-      showToast(`config.json salvo (${data.profiles_count} perfis)`);
+      await persistConfig(cfg, `config.json salvo (${(cfg.profiles || []).length} perfis)`);
     }
 
-    $("view-tabs").addEventListener("click", (e) => {
-      const v = e.target.closest("button")?.dataset.view;
-      if (v) switchView(v);
+    async function loadDiagnostics() {
+      const box = $("diag-content");
+      const res = await fetch("/api/diagnostics");
+      const data = await res.json();
+      if (!res.ok) { box.innerHTML = `<div class="card err-box">${esc(data.error || "Erro ao carregar diagnóstico")}</div>`; return; }
+      const latest = data.latest_run || {};
+      const posts = latest.posts; const reels = latest.reels; const highlights = latest.highlights;
+      const providers = data.provider_availability || {};
+      const errors = data.recent_errors || [];
+      const provRows = Object.entries(providers).map(([name, st]) => {
+        const pct = Number(st.availability_pct || 0);
+        const cls = pct >= 80 ? "" : pct >= 50 ? "warn" : "bad";
+        return `<tr><td><strong>${esc(name)}</strong></td><td><div class="bar-bg"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div></td><td>${pct.toFixed(1)}%</td><td>ok=${st.ok} · empty=${st.empty} · err=${st.errors}</td></tr>`;
+      }).join("") || `<tr><td colspan="4" class="empty">Sem dados de execução ainda.</td></tr>`;
+      const errHtml = errors.length
+        ? errors.map((e) => `<div class="err-box">[${esc(e.category)}] @${esc(e.username)}: ${esc(e.error)}</div>`).join("")
+        : `<div class="stat-label">Nenhum erro registrado no último relatório.</div>`;
+      box.className = "";
+      box.innerHTML = `
+        <div class="grid-cards">
+          <div class="card"><div class="stat-label">Perfis</div><div class="stat-val">${data.profiles_count || 0}</div></div>
+          <div class="card"><div class="stat-label">Stories (último run)</div><div class="stat-val">${latest.downloaded || 0} / ${latest.failed_downloads || 0} falhas</div></div>
+          <div class="card"><div class="stat-label">Posts (último run)</div><div class="stat-val">${posts ? `${posts.downloaded_posts}p / ${posts.downloaded_media}m` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Reels (último run)</div><div class="stat-val">${reels ? `${reels.downloaded_reels} novos` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Destaques</div><div class="stat-val">${highlights ? `${highlights.downloaded_albums} á / ${highlights.downloaded_media}m` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Armazenamento</div><div class="stat-val">${esc(data.storage?.downloads_human || "0 B")}</div></div>
+        </div>
+        <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px;font-size:15px">Disponibilidade dos Providers</h3><table><thead><tr><th>Provider</th><th>Saúde</th><th>%</th><th>Detalhes</th></tr></thead><tbody>${provRows}</tbody></table></div>
+        <div class="card" style="margin-top:12px"><h3 style="margin:0 0 10px;font-size:15px">Erros Recentes</h3>${errHtml}</div>`;
+    }
+
+    /* Events */
+    $("brand-home").onclick = () => switchView("home");
+    $("btn-back-home").onclick = () => switchView("home");
+    $("view-tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) switchView(v); });
+    $("btn-quick-add").onclick = () => addProfileQuick($("quick-username").value);
+    $("quick-username").addEventListener("keydown", (e) => { if (e.key === "Enter") addProfileQuick($("quick-username").value); });
+    $("btn-onb-start").onclick = () => addProfileQuick(
+      $("onb-username").value,
+      {
+        stories: $("onb-stories").checked, posts: $("onb-posts").checked,
+        reels: $("onb-reels").checked, highlights: $("onb-highlights").checked,
+      },
+      true
+    );
+    $("btn-run-now").onclick = triggerRunNow;
+    $("rings-bar").addEventListener("click", (e) => {
+      const target = e.target.closest("[data-open-profile]")?.dataset.openProfile;
+      if (target) openProfilePage(target);
     });
+    $("home-cat-tabs").addEventListener("click", (e) => {
+      const c = e.target.closest("button")?.dataset.cat; if (!c) return;
+      state.homeCat = c;
+      document.querySelectorAll("#home-cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === c));
+      loadHome();
+    });
+    $("home-search").addEventListener("input", (e) => { state.homeSearch = e.target.value; loadHome(); });
+    $("profile-cat-tabs").addEventListener("click", (e) => {
+      const c = e.target.closest("button")?.dataset.cat; if (!c) return;
+      state.profileCat = c;
+      document.querySelectorAll("#profile-cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === c));
+      loadProfilePage();
+    });
+    $("profile-hero").addEventListener("click", async (e) => {
+      const key = e.target.closest("[data-toggle-cat]")?.dataset.toggleCat;
+      if (!key || !state.cfgData) return;
+      const entry = (state.cfgData.profiles || []).find((p) => p.username.toLowerCase() === state.selectedProfilePage.toLowerCase());
+      if (!entry) return;
+      entry[key] = !entry[key];
+      const ok = await persistConfig(state.cfgData, `${key} ${entry[key] ? "ativado" : "desativado"} para @${entry.username}`);
+      if (ok) renderProfilePage();
+    });
+    $("btn-open-profile-triage").onclick = () => {
+      state.profile = state.selectedProfilePage; state.bucket = "pending"; state.category = state.profileCat; state.idx = 0;
+      switchView("triage");
+    };
+
+    function bindGridEvents(gridId, listKey) {
+      $(gridId).addEventListener("click", (e) => {
+        const actBtn = e.target.closest("[data-act]");
+        if (actBtn) { moveItem(actBtn.dataset.b, actBtn.dataset.rel, actBtn.dataset.act, true); return; }
+        const lbIdx = e.target.closest("[data-lb-idx]")?.dataset.lbIdx;
+        if (lbIdx !== undefined) openLightbox(state[listKey][Number(lbIdx)]);
+      });
+    }
+    bindGridEvents("home-grid", "homeItems");
+    bindGridEvents("profile-grid", "profileItems");
+
+    $("lb-close").onclick = closeLightbox;
+    $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox") closeLightbox(); });
+    $("lb-reveal").onclick = () => { if (state.lbItem) revealItem(state.lbItem.bucket, state.lbItem.relpath); };
+    $("lb-approve").onclick = async () => { if (state.lbItem && await moveItem(state.lbItem.bucket, state.lbItem.relpath, "approved", true)) closeLightbox(); };
+    $("lb-discard").onclick = async () => { if (state.lbItem && await moveItem(state.lbItem.bucket, state.lbItem.relpath, "discarded", true)) closeLightbox(); };
+
+    /* Triage controls */
+    $("bucket-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button")?.dataset.bucket; if (!b) return;
+      state.bucket = b; state.idx = 0; state.visibleLimit = PAGE_SIZE;
+      document.querySelectorAll("#bucket-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.bucket === b));
+      loadTriage();
+    });
+    $("cat-tabs").addEventListener("click", (e) => {
+      const c = e.target.closest("button")?.dataset.cat; if (!c) return;
+      state.category = c; state.idx = 0; state.visibleLimit = PAGE_SIZE;
+      document.querySelectorAll("#cat-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.cat === c));
+      loadTriage();
+    });
+    $("profiles").addEventListener("click", (e) => {
+      const p = e.target.closest(".profile-item")?.dataset.profile; if (!p) return;
+      state.profile = p; state.idx = 0; state.visibleLimit = PAGE_SIZE; loadTriage();
+    });
+    $("items").addEventListener("click", (e) => {
+      const i = e.target.closest(".media-item")?.dataset.idx; if (i === undefined) return;
+      selectIndex(Number(i));
+    });
+    $("btn-prev").onclick = () => selectIndex(state.idx - 1);
+    $("btn-next").onclick = () => selectIndex(state.idx + 1);
+    $("btn-approve").onclick = () => moveCurrent("approved");
+    $("btn-discard").onclick = () => moveCurrent("discarded");
+    $("btn-undo").onclick = undo;
+    $("btn-reveal").onclick = () => { const it = state.items[state.idx]; if (it) revealItem(it.bucket, it.relpath); };
+    $("btn-refresh").onclick = () => loadTriage(true, "Lista atualizada");
+    $("btn-empty-discarded").onclick = async () => {
+      const totalCount = state.profiles.reduce((acc, p) => acc + p.count, 0);
+      if (!confirm(`Apagar definitivamente ${totalCount} arquivo(s) em descartados/?`)) return;
+      const res = await fetch("/api/empty-discarded", { method: "POST" });
+      const data = await res.json();
+      await loadTriage(false, `${data.deleted || 0} arquivo(s) removidos`);
+    };
+    $("btn-toggle-caption").onclick = () => {
+      if (!state.currentCaption) return;
+      state.captionHidden = !state.captionHidden;
+      localStorage.setItem("curacao_caption_hidden", state.captionHidden ? "1" : "0");
+      applyCaptionVisibility();
+    };
+    $("btn-autoplay").onclick = () => { state.autoplay = !state.autoplay; localStorage.setItem("curacao_autoplay", state.autoplay ? "1" : "0"); applyVideoPrefsUi(); };
+    $("btn-loop").onclick = () => { state.loop = !state.loop; localStorage.setItem("curacao_loop", state.loop ? "1" : "0"); applyVideoPrefsUi(); };
+    $("sel-speed").onchange = (e) => {
+      state.speed = Number(e.target.value) || 1; localStorage.setItem("curacao_video_speed", String(state.speed));
+      const v = $("stage").querySelector("video"); if (v) v.playbackRate = state.speed;
+    };
+
+    /* Config / Diag buttons */
     $("btn-refresh-diag").onclick = loadDiagnostics;
     $("btn-reload-cfg").onclick = loadConfig;
     $("btn-save-cfg").onclick = saveConfig;
-    $("btn-add-profile").onclick = () => {
-      const raw = $("cfg-new-username").value.trim().replace(/^@+/, "");
-      if (!raw) return;
-      state.cfgData = state.cfgData || { version: 2, profiles: [], posts: {} };
-      state.cfgData.profiles = state.cfgData.profiles || [];
-      if (state.cfgData.profiles.some((p) => p.username.toLowerCase() === raw.toLowerCase())) {
-        showToast("Perfil já existe na lista");
-        return;
+    $("btn-add-profile").onclick = () => addProfileQuick(
+      $("cfg-new-username").value,
+      {
+        stories: $("cfg-new-stories").checked, posts: $("cfg-new-posts").checked,
+        reels: $("cfg-new-reels").checked, highlights: $("cfg-new-highlights").checked,
       }
-      state.cfgData.profiles.push({
-        username: raw,
-        stories: $("cfg-new-stories").checked,
-        posts: $("cfg-new-posts").checked,
-        reels: $("cfg-new-reels").checked,
-        highlights: $("cfg-new-highlights").checked,
-      });
-      $("cfg-new-username").value = "";
-      renderConfigForm();
-    };
+    );
     $("cfg-profiles-body").addEventListener("change", (e) => {
-      const row = e.target.closest("tr");
-      if (!row || !state.cfgData) return;
-      const idx = Number(row.dataset.idx);
-      const item = state.cfgData.profiles[idx];
-      if (!item) return;
+      const row = e.target.closest("tr"); if (!row || !state.cfgData) return;
+      const item = state.cfgData.profiles[Number(row.dataset.idx)]; if (!item) return;
       if (e.target.classList.contains("cfg-chk-stories")) item.stories = e.target.checked;
       if (e.target.classList.contains("cfg-chk-posts")) item.posts = e.target.checked;
       if (e.target.classList.contains("cfg-chk-reels")) item.reels = e.target.checked;
@@ -720,46 +1138,34 @@
     });
     $("cfg-profiles-body").addEventListener("click", (e) => {
       if (!e.target.classList.contains("cfg-remove") || !state.cfgData) return;
-      const idx = Number(e.target.closest("tr")?.dataset.idx);
-      state.cfgData.profiles.splice(idx, 1);
+      state.cfgData.profiles.splice(Number(e.target.closest("tr")?.dataset.idx), 1);
       renderConfigForm();
     });
 
     document.addEventListener("keydown", (e) => {
-      if (state.view !== "library") return;
+      if (e.key === "Escape") { closeLightbox(); return; }
+      if (state.view !== "triage") return;
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       const k = e.key.toLowerCase();
       if (k === "a") moveCurrent("approved");
       else if (k === "d" || e.key === "Delete") moveCurrent("discarded");
       else if (k === "z") undo();
-      else if (k === "l") toggleCaption();
-      else if (k === "m") toggleMute();
-      else if (k === "o") revealCurrent();
-      else if (e.key === " ") {
-        const video = $("stage").querySelector("video");
-        if (video) {
-          e.preventDefault();
-          video.paused ? video.play() : video.pause();
-        }
-      }
-      else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-        if (e.shiftKey && e.key === "ArrowRight") {
-          const video = $("stage").querySelector("video");
-          if (video) { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5); return; }
-        }
-        selectIndex(state.idx + 1);
-      }
-      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-        if (e.shiftKey && e.key === "ArrowLeft") {
-          const video = $("stage").querySelector("video");
-          if (video) { video.currentTime = Math.max(0, video.currentTime - 5); return; }
-        }
-        selectIndex(state.idx - 1);
-      }
+      else if (k === "l") $("btn-toggle-caption").click();
+      else if (k === "m") {
+        state.muted = !state.muted; localStorage.setItem("curacao_video_muted", state.muted ? "1" : "0");
+        const v = $("stage").querySelector("video"); if (v) v.muted = state.muted;
+      } else if (k === "o") {
+        const it = state.items[state.idx]; if (it) revealItem(it.bucket, it.relpath);
+      } else if (e.key === " ") {
+        const v = $("stage").querySelector("video"); if (v) { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+      } else if (e.key === "ArrowRight" || e.key === "ArrowDown") selectIndex(state.idx + 1);
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") selectIndex(state.idx - 1);
     });
+
     applyVideoPrefsUi();
     bindSplitters();
-    load();
+    loadHome();
+    pollRunStatus();
   </script>
 </body>
 </html>

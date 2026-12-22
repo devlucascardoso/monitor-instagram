@@ -153,10 +153,17 @@ cp examples/.env.example .env
 
 ### 4) Painel Web Local (Biblioteca, Diagnóstico e Perfis)
 
-Abra o painel local para fazer a triagem das mídias baixadas, acompanhar a disponibilidade dos providers e editar perfis no Config v2 (`stories`, `posts`, `reels`, `highlights`):
+Abra o painel web local amigável (Home com bolinhas de perfis, página do perfil, Triagem Split-View, editor de Perfis/Config v2 e Diagnóstico):
 
 ```bash
-python scripts/curar_midia.py
+# Windows (1 clique, prepara .venv na primeira execução):
+.\start.bat
+
+# Linux / macOS:
+./start.sh
+
+# Ou direto pela CLI:
+monitor-instagram ui
 # Opcional: --port 8765 --no-browser
 ```
 

@@ -153,12 +153,19 @@ Copy `.env` and fill Telegram variables. You can also enable **individual alerts
 cp examples/.env.example .env
 ```
 
-### 4) Local Control Panel UI (Library, Diagnostics & Profiles)
+### 4) Local Control Panel UI (1-Click Launch)
 
-Open the local web panel to triage downloaded media, inspect provider availability, and manage Config v2 profiles (`stories`, `posts`, `reels`, `highlights`):
+Open the friendly local web UI (Home with profile rings, Profile page, Triage Split-View, Profiles/Config v2 editor, and Diagnostics):
 
 ```bash
-python scripts/curar_midia.py
+# Windows (1-click, sets up .venv on first run):
+.\start.bat
+
+# Linux / macOS:
+./start.sh
+
+# Or via CLI directly:
+monitor-instagram ui
 # Optional: --port 8765 --no-browser
 ```
 

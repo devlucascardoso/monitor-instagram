@@ -81,6 +81,14 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     migrate_parser.add_argument("--output", default="config.v2.json", help="target config path")
     migrate_parser.add_argument("--force", action="store_true", help="overwrite target file")
 
+    ui_parser = subparsers.add_parser(
+        "ui",
+        help="open the local web UI (Home, Profile, Triage, Profiles, Diagnostics)",
+    )
+    ui_parser.add_argument("--port", type=int, default=8765, help="local port (default: 8765)")
+    ui_parser.add_argument("--base-dir", default=".", help="project root directory (default: .)")
+    ui_parser.add_argument("--no-browser", action="store_true", help="do not open browser automatically")
+
     return parser
 
 
@@ -158,8 +166,29 @@ def cli(argv: list[str] | None = None) -> int:
         print("No config command specified. Use 'monitor-instagram config --help'.", file=sys.stderr)
         return 2
 
+    if args.command == "ui":
+        return _run_ui_command(base_dir=Path(args.base_dir), port=args.port, open_browser=not args.no_browser)
+
     parser.print_help()
     return 2
+
+
+def _run_ui_command(*, base_dir: Path, port: int, open_browser: bool) -> int:
+    import webbrowser
+    from .curation_server import create_curation_server
+
+    server = create_curation_server(base_dir.resolve(), port=port)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    print(f"Monitor Instagram UI ativa em {url} (Ctrl+C para encerrar)")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nEncerrando UI local.")
+    finally:
+        server.server_close()
+    return 0
 
 
 def _migrate_config_command(input_path: str, output_path: str, force: bool) -> int:

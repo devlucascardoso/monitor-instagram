@@ -332,3 +332,78 @@ def test_api_config_preserva_reels_highlights_e_valida(curation_url: tuple[str, 
     assert urllib.request.urlopen(rel_req).status == 200
     diag_rel = json.loads(urllib.request.urlopen(f"{base_url}/api/diagnostics").read().decode("utf-8"))
     assert diag_rel["latest_run"]["run_id"] == "r-multi"
+
+
+def test_api_feed_e_filtros(curation_url: tuple[str, Path]) -> None:
+    base_url, tmp_path = curation_url
+    other = tmp_path / "downloads" / "alice" / "posts" / "2026-12-21" / "pic.jpg"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_bytes(b"imgdata")
+
+    all_feed = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending").read().decode("utf-8"))
+    assert all_feed["total_items"] == 2
+    assert len(all_feed["profiles"]) == 2
+
+    only_posts = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&category=posts").read().decode("utf-8"))
+    assert only_posts["total_items"] == 1
+    assert only_posts["items"][0]["profile"] == "alice"
+
+    searched = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&q=dav1").read().decode("utf-8"))
+    assert searched["total_items"] == 1
+    assert searched["items"][0]["profile"] == "dav1app"
+
+
+def test_api_run_background_e_protecao_csrf(tmp_path: Path) -> None:
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_run(cfg_path: str) -> int:
+        started.set()
+        release.wait(timeout=2)
+        return 0
+
+    server = create_curation_server(tmp_path, port=0, run_fn=fake_run)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        # 400 sem config.json
+        no_cfg = urllib.request.Request(f"{base_url}/api/run", headers={"Origin": base_url}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(no_cfg)
+        assert exc.value.code == 400
+
+        (tmp_path / "config.json").write_text(json.dumps({"version": 2, "profiles": []}), encoding="utf-8")
+
+        # 403 origem cruzada
+        evil = urllib.request.Request(f"{base_url}/api/run", headers={"Origin": "https://evil.example"}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(evil)
+        assert exc.value.code == 403
+
+        # 202 inicia em background
+        start_req = urllib.request.Request(f"{base_url}/api/run", headers={"Origin": base_url}, method="POST")
+        with urllib.request.urlopen(start_req) as resp:
+            assert resp.status == 202
+        assert started.wait(timeout=2)
+
+        # 409 enquanto em execucao
+        dup_req = urllib.request.Request(f"{base_url}/api/run", headers={"Origin": base_url}, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(dup_req)
+        assert exc.value.code == 409
+
+        release.set()
+        for _ in range(40):
+            st = json.loads(urllib.request.urlopen(f"{base_url}/api/run-status").read().decode("utf-8"))
+            if not st["running"]:
+                break
+            time.sleep(0.05)
+        assert st["running"] is False
+        assert st["exit_code"] == 0
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
