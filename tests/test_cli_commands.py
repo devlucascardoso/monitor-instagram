@@ -49,8 +49,8 @@ def test_cli_config_migrate_writes_v2_file(tmp_path, capsys):
     assert "Config v2 written" in captured.out
     assert migrated["version"] == 2
     assert migrated["profiles"] == [
-        {"username": "story_user", "stories": True, "posts": True, "reels": False},
-        {"username": "post_user", "stories": False, "posts": True, "reels": False},
+        {"username": "story_user", "stories": True, "posts": True, "reels": False, "highlights": False},
+        {"username": "post_user", "stories": False, "posts": True, "reels": False, "highlights": False},
     ]
 
 

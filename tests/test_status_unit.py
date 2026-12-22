@@ -133,7 +133,7 @@ def test_build_provider_availability_and_posts_block(tmp_path: Path):
     assert "anonyig" in rendered
 
 
-def test_render_status_text_attention_on_posts_failure() -> None:
+def test_render_status_text_attention_on_non_story_failures() -> None:
     snapshot = {
         "generated_at": "2026-12-22T12:00:00",
         "profiles_count": 1,
@@ -145,9 +145,14 @@ def test_render_status_text_attention_on_posts_failure() -> None:
             "downloaded": 0,
             "failed_downloads": 0,
             "posts": {"extracted": 1, "downloaded_posts": 0, "downloaded_media": 0, "failed_downloads": 1},
+            "reels": {"extracted": 1, "downloaded_reels": 0, "failed_downloads": 0},
+            "highlights": {"extracted": 0, "downloaded_albums": 0, "downloaded_media": 0, "failed_downloads": 0},
         },
         "job_state": {"zero_extracted_streak": 0},
         "storage": {"downloads_human": "0 B"},
         "weekly_trend": {"runs_total": 1, "downloaded_total": 0, "failed_downloads_total": 1, "days_with_data": 1, "window_days": 7},
     }
-    assert "attention" in render_status_text(snapshot)
+    rendered = render_status_text(snapshot)
+    assert "attention" in rendered
+    assert "Reels:" in rendered
+    assert "Highlights:" in rendered

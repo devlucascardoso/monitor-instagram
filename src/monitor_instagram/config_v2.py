@@ -22,6 +22,7 @@ def migrate_config_v1_to_v2(raw: dict[str, object]) -> dict[str, object]:
         "schedule": _build_v2_schedule(raw),
         "posts": _build_v2_posts(raw),
         "reels": deepcopy(raw.get("reels", {})) if isinstance(raw.get("reels"), dict) else {},
+        "highlights": deepcopy(raw.get("highlights", {})) if isinstance(raw.get("highlights"), dict) else {},
         "advanced": _build_v2_advanced(raw),
     }
 
@@ -43,6 +44,7 @@ def normalize_config_v2_to_runtime(raw: dict[str, object]) -> dict[str, object]:
         "provider_preference": _read_v2_story_providers(raw),
         "posts": _runtime_posts_from_v2(raw, "posts" in categories),
         "reels": _runtime_section_from_v2(raw, "reels", "reels" in categories),
+        "highlights": _runtime_section_from_v2(raw, "highlights", "highlights" in categories),
         "headless": _read_v2_advanced_bool(raw, "headless", True),
         "timeouts": _read_v2_advanced_dict(raw, "timeouts"),
         "operational": _read_v2_advanced_dict(raw, "operational"),
@@ -59,12 +61,14 @@ def _migrate_profiles(raw: dict[str, object]) -> list[dict[str, object]]:
     stories = _profiles_for_category(raw, "stories", profiles)
     posts = _profiles_for_category(raw, "posts", profiles)
     reels = _profiles_for_category(raw, "reels", profiles)
+    highlights = _profiles_for_category(raw, "highlights", profiles)
     return [
         {
             "username": username,
             "stories": username in stories,
             "posts": username in posts,
             "reels": username in reels,
+            "highlights": username in highlights,
         }
         for username in profiles
         if isinstance(username, str) and username.strip()
@@ -139,17 +143,15 @@ def _normalize_v2_profile(value: object) -> dict[str, object]:
         "stories": bool(value.get("stories", False)),
         "posts": bool(value.get("posts", False)),
         "reels": bool(value.get("reels", False)),
+        "highlights": bool(value.get("highlights", False)),
     }
 
 
 def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list[str]:
     categories: list[str] = []
-    if any(bool(item.get("stories")) for item in profiles):
-        categories.append("stories")
-    if any(bool(item.get("posts")) for item in profiles):
-        categories.append("posts")
-    if any(bool(item.get("reels")) for item in profiles):
-        categories.append("reels")
+    for cat in ("stories", "posts", "reels", "highlights"):
+        if any(bool(item.get(cat)) for item in profiles):
+            categories.append(cat)
     if not categories:
         categories.append("stories")
     return categories
@@ -157,7 +159,7 @@ def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list
 
 def _category_profiles_from_v2(profiles: list[dict[str, object]]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for cat in ("stories", "posts", "reels"):
+    for cat in ("stories", "posts", "reels", "highlights"):
         selected = [str(item["username"]) for item in profiles if bool(item.get(cat))]
         if selected:
             out[cat] = selected

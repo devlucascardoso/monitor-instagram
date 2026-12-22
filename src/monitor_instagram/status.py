@@ -75,6 +75,21 @@ def _build_reels_summary(report_obj: dict[str, Any] | None) -> dict[str, Any] | 
     }
 
 
+def _build_highlights_summary(report_obj: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not report_obj or not isinstance(report_obj.get("highlights"), dict):
+        return None
+    block = report_obj["highlights"]
+    totals = block.get("totals", {}) if isinstance(block.get("totals"), dict) else {}
+    return {
+        "profiles_count": int(totals.get("profiles", 0) or 0),
+        "extracted": int(totals.get("extracted", 0) or 0),
+        "downloaded_albums": int(totals.get("downloaded_albums", 0) or 0),
+        "downloaded_media": int(totals.get("downloaded_media", 0) or 0),
+        "skipped_seen": int(totals.get("skipped_seen", 0) or 0),
+        "failed_downloads": int(totals.get("failed_downloads", 0) or 0),
+    }
+
+
 def _record_provider_status(stats: dict[str, dict[str, Any]], provider: str, status: str) -> None:
     entry = stats.setdefault(provider, {"total": 0, "ok": 0, "empty": 0, "errors": 0, "skipped": 0})
     entry["total"] += 1
@@ -191,6 +206,7 @@ def build_status_snapshot(config_path: str = "config.json") -> dict[str, Any]:
     profile_status_counts = totals.get("profile_status_counts", {}) if isinstance(totals.get("profile_status_counts"), dict) else {}
     posts_summary = _build_posts_summary(latest_report_obj)
     reels_summary = _build_reels_summary(latest_report_obj)
+    highlights_summary = _build_highlights_summary(latest_report_obj)
     provider_availability = _build_provider_availability(log_dir)
 
     job_state_path = state_dir / "stories_job_state.json"
@@ -223,6 +239,7 @@ def build_status_snapshot(config_path: str = "config.json") -> dict[str, Any]:
             "profile_status_counts": profile_status_counts,
             "posts": posts_summary,
             "reels": reels_summary,
+            "highlights": highlights_summary,
         },
         "provider_availability": provider_availability,
         "job_state": {
@@ -249,7 +266,8 @@ def render_status_text(snapshot: dict[str, Any]) -> str:
     failed = int(latest.get("failed_downloads", 0))
     posts_failed = int((latest.get("posts") or {}).get("failed_downloads", 0)) if isinstance(latest.get("posts"), dict) else 0
     reels_failed = int((latest.get("reels") or {}).get("failed_downloads", 0)) if isinstance(latest.get("reels"), dict) else 0
-    total_failed = failed + posts_failed + reels_failed
+    hl_failed = int((latest.get("highlights") or {}).get("failed_downloads", 0)) if isinstance(latest.get("highlights"), dict) else 0
+    total_failed = failed + posts_failed + reels_failed + hl_failed
     streak = int(job_state.get("zero_extracted_streak", 0))
 
     # Health indicator
@@ -294,6 +312,13 @@ def render_status_text(snapshot: dict[str, Any]) -> str:
             lines.append(
                 f"  Reels:      {reels.get('extracted', 0)} ext  "
                 f"{reels.get('downloaded_reels', 0)} new  Failed: {reels.get('failed_downloads', 0)}"
+            )
+        highlights = latest.get("highlights")
+        if isinstance(highlights, dict):
+            lines.append(
+                f"  Highlights: {highlights.get('extracted', 0)} ext  "
+                f"{highlights.get('downloaded_albums', 0)} albums/{highlights.get('downloaded_media', 0)} media  "
+                f"Failed: {highlights.get('failed_downloads', 0)}"
             )
         if streak > 0:
             lines.append(f"  Zero-streak: {streak} consecutive runs")

@@ -140,6 +140,8 @@
         <button data-cat="all" class="active">Todos</button>
         <button data-cat="stories">Stories</button>
         <button data-cat="posts">Posts</button>
+        <button data-cat="reels">Reels</button>
+        <button data-cat="highlights">Destaques</button>
       </div>
       <div class="row between library-only">
         <div class="bucket-size" id="bucket-size">Carregando...</div>
@@ -198,13 +200,15 @@
           <input type="text" id="cfg-new-username" placeholder="@usuario" />
           <label><input type="checkbox" id="cfg-new-stories" checked /> Stories</label>
           <label><input type="checkbox" id="cfg-new-posts" /> Posts</label>
+          <label><input type="checkbox" id="cfg-new-reels" /> Reels</label>
+          <label><input type="checkbox" id="cfg-new-highlights" /> Destaques</label>
           <button id="btn-add-profile">Adicionar</button>
         </div>
       </div>
       <div class="card">
         <h2>Perfis Monitorados</h2>
         <table>
-          <thead><tr><th>Username</th><th>Stories</th><th>Posts</th><th></th></tr></thead>
+          <thead><tr><th>Username</th><th>Stories</th><th>Posts</th><th>Reels</th><th>Destaques</th><th></th></tr></thead>
           <tbody id="cfg-profiles-body"></tbody>
         </table>
       </div>
@@ -389,7 +393,7 @@
     }
 
     async function loadCaption(it) {
-      if (!it || it.category !== "posts") {
+      if (!it || (it.category !== "posts" && it.category !== "reels")) {
         state.currentCaption = "";
         $("caption").textContent = "";
         applyCaptionVisibility();
@@ -591,6 +595,8 @@
       }
       const latest = data.latest_run || {};
       const posts = latest.posts;
+      const reels = latest.reels;
+      const highlights = latest.highlights;
       const providers = data.provider_availability || {};
       const errors = data.recent_errors || [];
       const provRows = Object.entries(providers).map(([name, st]) => {
@@ -612,6 +618,8 @@
           <div class="card"><div class="stat-label">Perfis</div><div class="stat-val">${data.profiles_count || 0}</div></div>
           <div class="card"><div class="stat-label">Stories (último run)</div><div class="stat-val">${latest.downloaded || 0} novos / ${latest.failed_downloads || 0} falhas</div></div>
           <div class="card"><div class="stat-label">Posts (último run)</div><div class="stat-val">${posts ? `${posts.downloaded_posts} posts / ${posts.downloaded_media} mídias` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Reels (último run)</div><div class="stat-val">${reels ? `${reels.downloaded_reels} novos / ${reels.failed_downloads} falhas` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Destaques (último run)</div><div class="stat-val">${highlights ? `${highlights.downloaded_albums} álbuns / ${highlights.downloaded_media} mídias` : "—"}</div></div>
           <div class="card"><div class="stat-label">Armazenamento</div><div class="stat-val">${esc(data.storage?.downloads_human || "0 B")}</div></div>
         </div>
         <div class="card" style="margin-top:12px">
@@ -645,8 +653,10 @@
           <td>@${esc(p.username)}</td>
           <td><input type="checkbox" class="cfg-chk-stories" ${p.stories ? "checked" : ""} /></td>
           <td><input type="checkbox" class="cfg-chk-posts" ${p.posts ? "checked" : ""} /></td>
+          <td><input type="checkbox" class="cfg-chk-reels" ${p.reels ? "checked" : ""} /></td>
+          <td><input type="checkbox" class="cfg-chk-highlights" ${p.highlights ? "checked" : ""} /></td>
           <td><button class="small btn-bad cfg-remove">Remover</button></td>
-        </tr>`).join("") || `<tr><td colspan="4" class="empty">Nenhum perfil configurado.</td></tr>`;
+        </tr>`).join("") || `<tr><td colspan="6" class="empty">Nenhum perfil configurado.</td></tr>`;
     }
 
     async function saveConfig() {
@@ -691,6 +701,8 @@
         username: raw,
         stories: $("cfg-new-stories").checked,
         posts: $("cfg-new-posts").checked,
+        reels: $("cfg-new-reels").checked,
+        highlights: $("cfg-new-highlights").checked,
       });
       $("cfg-new-username").value = "";
       renderConfigForm();
@@ -703,6 +715,8 @@
       if (!item) return;
       if (e.target.classList.contains("cfg-chk-stories")) item.stories = e.target.checked;
       if (e.target.classList.contains("cfg-chk-posts")) item.posts = e.target.checked;
+      if (e.target.classList.contains("cfg-chk-reels")) item.reels = e.target.checked;
+      if (e.target.classList.contains("cfg-chk-highlights")) item.highlights = e.target.checked;
     });
     $("cfg-profiles-body").addEventListener("click", (e) => {
       if (!e.target.classList.contains("cfg-remove") || !state.cfgData) return;

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
 from ..config_runtime import MISSION_CATEGORY
+from ..highlights import HIGHLIGHTS_CATEGORY, HighlightMediaItem
 from ..posts import POSTS_CATEGORY, PostMediaItem
 from ..reels import REELS_CATEGORY, ReelMediaItem
 from .common import (
@@ -464,7 +465,6 @@ def extract_items_anonyig_posts_playwright_diagnostic(
     except Exception:
         return [], "anonyig provider error"
 
-
 def _run_anonyig_posts_page_flow(
     page: object, username: str, posts_config: dict[str, object], payloads: List[dict], timeout_ms: int
 ) -> Tuple[List[dict], Optional[str]]:
@@ -833,6 +833,133 @@ def extract_items_anonyig_reels_playwright_diagnostic(
                 for payload in payloads:
                     items.extend(parse_anonyig_reels_payload(payload, clean_username, download_unknown_date=keep_unknown))
                 return filter_anonyig_reel_items_by_config(items, reels_config), None
+            finally:
+                browser.close()
+    except KeyboardInterrupt:
+        return [], "anonyig interrupted"
+    except TimeoutError:
+        return [], "anonyig timeout"
+    except Exception:
+        return [], "anonyig provider error"
+
+
+# TODO: validar payload real — sonda headless em anonyig.com/en1/ recebeu HTTP 422 (challenge).
+def parse_anonyig_highlights_payload(
+    payload: dict, username: str, *, max_albums: int = 10, max_items: int = 50
+) -> List[HighlightMediaItem]:
+    """Parse AnonyIG highlights albums and media items into flat HighlightMediaItem entries.
+
+    Example: parse_anonyig_highlights_payload(payload, "alice")
+    """
+    result = payload.get("result") if isinstance(payload, dict) else None
+    albums = result.get("albums") if isinstance(result, dict) else result
+    if not isinstance(albums, list):
+        return []
+
+    clean_username = _sanitize_username(username)
+    items: List[HighlightMediaItem] = []
+    for album in albums[:max(1, max_albums)]:
+        if not isinstance(album, dict):
+            continue
+        highlight_id = str(album.get("id") or album.get("highlight_id") or "").strip()
+        if not highlight_id:
+            continue
+        title = str(album.get("title") or "").strip()
+        cover_url = str(album.get("cover_url") or "").strip()
+        owner = _extract_anonyig_post_owner(album) or clean_username
+        raw_items = album.get("items") if isinstance(album.get("items"), list) else []
+        for raw_item in raw_items:
+            if not isinstance(raw_item, dict):
+                continue
+            media_url, media_type = _select_anonyig_post_media(raw_item)
+            if not media_url:
+                continue
+            item_id = str(raw_item.get("id") or raw_item.get("pk") or "").strip()
+            if not item_id:
+                continue
+            items.append(
+                {
+                    "provider": "anonyig",
+                    "category": HIGHLIGHTS_CATEGORY,
+                    "username": clean_username,
+                    "highlight_id": highlight_id,
+                    "title": title,
+                    "cover_url": cover_url,
+                    "owner": owner,
+                    "item_id": item_id,
+                    "taken_at": _extract_taken_at_from_anonyig_post_node(raw_item),
+                    "download_url": media_url,
+                    "media_type": media_type or "image",
+                    "media_fingerprint": f"highlight:{highlight_id}:{item_id}",
+                }
+            )
+            if len(items) >= max_items:
+                return _dedupe_items(items)
+    return _dedupe_items(items)
+
+
+# TODO: validar payload real — endpoint highlights ainda nao confirmado ao vivo devido a HTTP 422 challenge.
+def extract_items_anonyig_highlights_playwright_diagnostic(
+    *, username: str, highlights_config: dict[str, object], headless: bool, timeout_ms: int
+) -> Tuple[List[HighlightMediaItem], Optional[str]]:
+    if sync_playwright is None:
+        return [], "playwright nao esta instalado"
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    payloads: List[dict] = []
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=headless)
+            page = browser.new_page()
+
+            def on_response(response):
+                url_lc = response.url.lower()
+                if "/api/" not in url_lc or "highlight" not in url_lc:
+                    return
+                if response.request.resource_type not in {"xhr", "fetch"} or response.status != 200:
+                    return
+                try:
+                    body = response.json()
+                except Exception:
+                    return
+                if isinstance(body, dict):
+                    payloads.append(body)
+
+            page.on("response", on_response)
+            try:
+                page.goto("https://anonyig.com/en1/", timeout=timeout_ms)
+                page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+                page.wait_for_timeout(1200)
+                page.locator("input").first.fill(clean_username)
+                page.locator("input").first.press("Enter")
+                page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+                page.wait_for_timeout(3500)
+                markers = _read_anonyig_page_markers(page)
+                if bool(markers.get("blocked")):
+                    return [], "anonyig blocked/captcha"
+                if bool(markers.get("notFound")):
+                    return [], "anonyig not_found"
+                _click_anonyig_tab(page, "highlights")
+                page.wait_for_timeout(3500)
+                if not payloads:
+                    return [], format_provider_failure(
+                        "anonyig",
+                        "api_capture",
+                        "MissingApiResponse",
+                        "empty_unverified",
+                        "highlights API response not captured",
+                    )
+                max_albums = int(highlights_config.get("max_albums_per_profile", 10))
+                max_items = int(highlights_config.get("max_items_per_profile", 50))
+                items: List[HighlightMediaItem] = []
+                for payload in payloads:
+                    items.extend(
+                        parse_anonyig_highlights_payload(
+                            payload, clean_username, max_albums=max_albums, max_items=max_items
+                        )
+                    )
+                return _dedupe_items(items)[:max_items], None
             finally:
                 browser.close()
     except KeyboardInterrupt:

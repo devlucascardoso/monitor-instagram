@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .config_runtime import normalize_posts_config, normalize_reels_config
+from .config_runtime import normalize_highlights_config, normalize_posts_config, normalize_reels_config
 from .config_v2 import is_config_v2, migrate_config_v1_to_v2, normalize_config_v2_to_runtime
 from .curation_store import CurationStore
 from .extractors.common import is_valid_instagram_username
@@ -302,7 +302,12 @@ def _collect_recent_errors(report: dict[str, object] | None, limit: int = 12) ->
     if not report:
         return []
     errors: list[dict[str, str]] = []
-    for category, block in [("stories", report), ("posts", report.get("posts")), ("reels", report.get("reels"))]:
+    for category, block in [
+        ("stories", report),
+        ("posts", report.get("posts")),
+        ("reels", report.get("reels")),
+        ("highlights", report.get("highlights")),
+    ]:
         if not isinstance(block, dict):
             continue
         profiles = block.get("profiles")
@@ -344,6 +349,7 @@ def _validate_v2_config_payload(payload: dict[str, object]) -> dict[str, object]
                 "stories": bool(entry.get("stories", True)),
                 "posts": bool(entry.get("posts", False)),
                 "reels": bool(entry.get("reels", False)),
+                "highlights": bool(entry.get("highlights", False)),
             }
         )
     candidate = dict(payload)
@@ -352,6 +358,7 @@ def _validate_v2_config_payload(payload: dict[str, object]) -> dict[str, object]
     runtime = normalize_config_v2_to_runtime(candidate)
     runtime["posts"] = normalize_posts_config(runtime.get("posts"))
     runtime["reels"] = normalize_reels_config(runtime.get("reels"))
+    runtime["highlights"] = normalize_highlights_config(runtime.get("highlights"))
     return candidate
 
 

@@ -1,0 +1,28 @@
+{
+  "result": {
+    "albums": [
+      {
+        "id": "hl_10",
+        "title": "Viagem 2026!",
+        "cover_url": "https://cdn.example.com/covers/hl_10.jpg",
+        "owner": {"username": "alice"},
+        "items": [
+          {
+            "id": "it_1",
+            "display_url": "https://cdn.example.com/highlights/it_1.jpg",
+            "taken_at_timestamp": 1766232000
+          },
+          {
+            "id": "it_2",
+            "is_video": true,
+            "video_url": "https://cdn.example.com/highlights/it_2.mp4"
+          },
+          {
+            "id": "it_no_url",
+            "taken_at_timestamp": 1766232000
+          }
+        ]
+      }
+    ]
+  }
+}

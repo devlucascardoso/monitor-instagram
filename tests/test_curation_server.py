@@ -206,7 +206,7 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
 
     cfg_migrated = json.loads(urllib.request.urlopen(f"{base_url}/api/config").read().decode("utf-8"))
     assert cfg_migrated["exists"] is True
-    assert cfg_migrated["config"]["profiles"] == [{"username": "alice", "stories": True, "posts": False, "reels": False}]
+    assert cfg_migrated["config"]["profiles"] == [{"username": "alice", "stories": True, "posts": False, "reels": False, "highlights": False}]
 
     diag_ok = json.loads(urllib.request.urlopen(f"{base_url}/api/diagnostics").read().decode("utf-8"))
     assert diag_ok["config_exists"] is True
@@ -230,7 +230,7 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
     assert saved == {"saved": True, "profiles_count": 1}
     assert (tmp_path / "config.json.bak").is_file()
     persisted = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
-    assert persisted["profiles"] == [{"username": "bob", "stories": True, "posts": True, "reels": False}]
+    assert persisted["profiles"] == [{"username": "bob", "stories": True, "posts": True, "reels": False, "highlights": False}]
 
     bad_req = urllib.request.Request(
         f"{base_url}/api/config",
@@ -251,3 +251,84 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(evil_req)
     assert exc.value.code == 403
+
+
+def test_api_config_preserva_reels_highlights_e_valida(curation_url: tuple[str, Path]) -> None:
+    base_url, tmp_path = curation_url
+    log_dir = tmp_path / "runs" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    save_req = urllib.request.Request(
+        f"{base_url}/api/config",
+        data=json.dumps(
+            {
+                "version": 2,
+                "app": {"log_dir": str(log_dir)},
+                "profiles": [
+                    {"username": "carol", "stories": True, "posts": False, "reels": True, "highlights": True}
+                ],
+                "reels": {"lookback_days": 5, "max_pages": 1, "max_items_per_profile": 10},
+                "highlights": {"max_albums_per_profile": 5, "max_items_per_profile": 20},
+            }
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": base_url},
+        method="POST",
+    )
+    saved = json.loads(urllib.request.urlopen(save_req).read().decode("utf-8"))
+    assert saved == {"saved": True, "profiles_count": 1}
+    persisted = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert persisted["profiles"][0]["reels"] is True
+    assert persisted["profiles"][0]["highlights"] is True
+
+    bad_reels = urllib.request.Request(
+        f"{base_url}/api/config",
+        data=json.dumps(
+            {
+                "version": 2,
+                "profiles": [{"username": "carol", "reels": True}],
+                "reels": {"lookback_days": 99},
+            }
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": base_url},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(bad_reels)
+    assert exc.value.code == 400
+    assert not (tmp_path / "config.json.tmp").exists()
+
+    (log_dir / "stories_run_20261221_120000.json").write_text(
+        json.dumps(
+            {
+                "run_id": "r-multi",
+                "profiles": [],
+                "reels": {"profiles": [{"username": "carol", "extractor_errors": ["reels timeout"]}]},
+                "highlights": {"profiles": [{"username": "carol", "extractor_errors": ["hl blocked"]}]},
+                "totals": {"extracted": 0, "downloaded": 0, "failed_downloads": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    diag = json.loads(urllib.request.urlopen(f"{base_url}/api/diagnostics").read().decode("utf-8"))
+    assert {e["category"] for e in diag["recent_errors"]} == {"reels", "highlights"}
+
+    traversal_req = urllib.request.Request(
+        f"{base_url}/api/config",
+        data=json.dumps({"version": 2, "profiles": [{"username": "../../evil", "stories": True}]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": base_url},
+        method="POST",
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(traversal_req)
+    assert exc.value.code == 400
+
+    rel_req = urllib.request.Request(
+        f"{base_url}/api/config",
+        data=json.dumps(
+            {"version": 2, "app": {"log_dir": "./runs/logs"}, "profiles": [{"username": "carol", "stories": True}]}
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": base_url},
+        method="POST",
+    )
+    assert urllib.request.urlopen(rel_req).status == 200
+    diag_rel = json.loads(urllib.request.urlopen(f"{base_url}/api/diagnostics").read().decode("utf-8"))
+    assert diag_rel["latest_run"]["run_id"] == "r-multi"

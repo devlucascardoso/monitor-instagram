@@ -30,6 +30,11 @@ DEFAULT_REELS_CONFIG: dict[str, object] = {
     "download_unknown_date": False,
     "old_non_pinned_streak_limit": 12,
 }
+DEFAULT_HIGHLIGHTS_CONFIG: dict[str, object] = {
+    "enabled": False,
+    "max_albums_per_profile": 10,
+    "max_items_per_profile": 50,
+}
 DEFAULT_CATEGORY_PROFILES: dict[str, list[str]] = {}
 POSTS_INT_LIMITS = {
     "lookback_days": (1, 30),
@@ -179,6 +184,27 @@ def normalize_reels_config(value: object) -> dict[str, object]:
     return _normalize_windowed_category_config(value, section="reels", defaults=DEFAULT_REELS_CONFIG)
 
 
+def normalize_highlights_config(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ValueError(f"highlights invalido: {value!r}. Esperado objeto com configuracao de highlights")
+    settings = dict(DEFAULT_HIGHLIGHTS_CONFIG)
+    settings.update(value)
+    enabled = settings.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError(f"highlights.enabled invalido: {enabled!r}. Esperado booleano true/false")
+    max_albums = settings.get("max_albums_per_profile")
+    if isinstance(max_albums, bool) or not isinstance(max_albums, int) or max_albums < 1 or max_albums > 50:
+        raise ValueError(f"highlights.max_albums_per_profile invalido: {max_albums!r}. Esperado inteiro entre 1 e 50")
+    max_items = settings.get("max_items_per_profile")
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items < 1 or max_items > 200:
+        raise ValueError(f"highlights.max_items_per_profile invalido: {max_items!r}. Esperado inteiro entre 1 e 200")
+    return {
+        "enabled": enabled,
+        "max_albums_per_profile": max_albums,
+        "max_items_per_profile": max_items,
+    }
+
+
 DEFAULT_CONFIG: dict = {
     "profiles": [],
     "category_profiles": DEFAULT_CATEGORY_PROFILES,
@@ -189,6 +215,7 @@ DEFAULT_CONFIG: dict = {
     "provider_preference": ["anonyig", "instasaved"],
     "posts": DEFAULT_POSTS_CONFIG,
     "reels": DEFAULT_REELS_CONFIG,
+    "highlights": DEFAULT_HIGHLIGHTS_CONFIG,
     "headless": True,
     "timeouts": {
         "page_load_ms": 30000,
@@ -272,6 +299,7 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
     cfg["posts"] = normalize_posts_config(cfg.get("posts"))
     cfg["reels"] = normalize_reels_config(cfg.get("reels"))
+    cfg["highlights"] = normalize_highlights_config(cfg.get("highlights"))
 
     cfg["profiles"] = normalize_profile_list(cfg["profiles"], key="profiles")
     cfg["category_profiles"] = normalize_category_profiles(cfg.get("category_profiles"))

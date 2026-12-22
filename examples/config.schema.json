@@ -166,6 +166,16 @@
             },
             "additionalProperties": false
         },
+        "highlights": {
+            "type": "object",
+            "description": "Highlights downloader settings grouped by album.",
+            "properties": {
+                "enabled": {"type": "boolean", "default": false},
+                "max_albums_per_profile": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50},
+                "max_items_per_profile": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200}
+            },
+            "additionalProperties": false
+        },
         "headless": {
             "type": "boolean",
             "description": "Run browser in headless mode (no visible window).",
