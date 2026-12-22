@@ -21,6 +21,7 @@ def migrate_config_v1_to_v2(raw: dict[str, object]) -> dict[str, object]:
         "profiles": profiles,
         "schedule": _build_v2_schedule(raw),
         "posts": _build_v2_posts(raw),
+        "reels": deepcopy(raw.get("reels", {})) if isinstance(raw.get("reels"), dict) else {},
         "advanced": _build_v2_advanced(raw),
     }
 
@@ -41,6 +42,7 @@ def normalize_config_v2_to_runtime(raw: dict[str, object]) -> dict[str, object]:
         "categories": categories,
         "provider_preference": _read_v2_story_providers(raw),
         "posts": _runtime_posts_from_v2(raw, "posts" in categories),
+        "reels": _runtime_section_from_v2(raw, "reels", "reels" in categories),
         "headless": _read_v2_advanced_bool(raw, "headless", True),
         "timeouts": _read_v2_advanced_dict(raw, "timeouts"),
         "operational": _read_v2_advanced_dict(raw, "operational"),
@@ -56,11 +58,13 @@ def _migrate_profiles(raw: dict[str, object]) -> list[dict[str, object]]:
         return []
     stories = _profiles_for_category(raw, "stories", profiles)
     posts = _profiles_for_category(raw, "posts", profiles)
+    reels = _profiles_for_category(raw, "reels", profiles)
     return [
         {
             "username": username,
             "stories": username in stories,
             "posts": username in posts,
+            "reels": username in reels,
         }
         for username in profiles
         if isinstance(username, str) and username.strip()
@@ -130,7 +134,12 @@ def _normalize_v2_profile(value: object) -> dict[str, object]:
     username = value.get("username")
     if not isinstance(username, str) or not username.strip():
         raise ValueError(f"profile.username invalido: {username!r}. Esperado string nao vazia")
-    return {"username": username.strip(), "stories": bool(value.get("stories", False)), "posts": bool(value.get("posts", False))}
+    return {
+        "username": username.strip(),
+        "stories": bool(value.get("stories", False)),
+        "posts": bool(value.get("posts", False)),
+        "reels": bool(value.get("reels", False)),
+    }
 
 
 def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list[str]:
@@ -139,6 +148,8 @@ def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list
         categories.append("stories")
     if any(bool(item.get("posts")) for item in profiles):
         categories.append("posts")
+    if any(bool(item.get("reels")) for item in profiles):
+        categories.append("reels")
     if not categories:
         categories.append("stories")
     return categories
@@ -146,12 +157,10 @@ def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list
 
 def _category_profiles_from_v2(profiles: list[dict[str, object]]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    stories = [item["username"] for item in profiles if bool(item.get("stories"))]
-    posts = [item["username"] for item in profiles if bool(item.get("posts"))]
-    if stories:
-        out["stories"] = stories
-    if posts:
-        out["posts"] = posts
+    for cat in ("stories", "posts", "reels"):
+        selected = [str(item["username"]) for item in profiles if bool(item.get(cat))]
+        if selected:
+            out[cat] = selected
     return out
 
 
@@ -169,11 +178,15 @@ def _read_v2_story_providers(raw: dict[str, object]) -> list[str]:
     return stories if isinstance(stories, list) else ["anonyig", "instasaved"]
 
 
-def _runtime_posts_from_v2(raw: dict[str, object], enabled: bool) -> dict[str, object]:
-    posts = raw.get("posts", {})
-    out = deepcopy(posts) if isinstance(posts, dict) else {}
+def _runtime_section_from_v2(raw: dict[str, object], section: str, enabled: bool) -> dict[str, object]:
+    block = raw.get(section, {})
+    out = deepcopy(block) if isinstance(block, dict) else {}
     out["enabled"] = enabled
     return out
+
+
+def _runtime_posts_from_v2(raw: dict[str, object], enabled: bool) -> dict[str, object]:
+    return _runtime_section_from_v2(raw, "posts", enabled)
 
 
 def _runtime_alerts_from_v2(raw: dict[str, object]) -> dict[str, object]:

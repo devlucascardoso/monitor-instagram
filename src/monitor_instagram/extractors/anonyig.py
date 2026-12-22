@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 
 from ..config_runtime import MISSION_CATEGORY
 from ..posts import POSTS_CATEGORY, PostMediaItem
+from ..reels import REELS_CATEGORY, ReelMediaItem
 from .common import (
     _dedupe_items,
     _extract_media_fingerprint_from_url,
@@ -385,25 +386,31 @@ def _filter_anonyig_post_items_by_since(items: List[dict], since: datetime, keep
 def _is_anonyig_posts_response_url(url: str) -> bool:
     lowered = url.lower()
     return "postsv2" in lowered or "/posts" in lowered or "instagram/posts" in lowered
-def _click_anonyig_posts_tab(page: object) -> bool:
-    posts_btn = page.locator("button.tabs-component__button:has-text('posts')")
-    if posts_btn.count() > 0:
+def _click_anonyig_tab(page: object, tab_label: str) -> bool:
+    label_lc = tab_label.strip().lower()
+    tab_btn = page.locator(f"button.tabs-component__button:has-text('{label_lc}')")
+    if tab_btn.count() > 0:
         try:
-            posts_btn.first.click(timeout=3000, force=True)
+            tab_btn.first.click(timeout=3000, force=True)
             return True
         except Exception:
             return False
     return bool(
         page.evaluate(
-            """() => {
+            """(target) => {
                 const btns = Array.from(document.querySelectorAll('button.tabs-component__button'));
-                const posts = btns.find(b => (b.textContent || '').trim().toLowerCase() === 'posts');
-                if (!posts) return false;
-                posts.click();
+                const btn = btns.find(b => (b.textContent || '').trim().toLowerCase() === target);
+                if (!btn) return false;
+                btn.click();
                 return true;
-            }"""
+            }""",
+            label_lc,
         )
     )
+
+
+def _click_anonyig_posts_tab(page: object) -> bool:
+    return _click_anonyig_tab(page, "posts")
 
 
 def _click_anonyig_posts_next_page(page: object) -> bool:
@@ -706,3 +713,131 @@ def extract_items_anonyig_playwright(*, username: str, category: str, headless: 
         timeout_ms=timeout_ms,
     )
     return items
+
+
+# TODO: validar payload real — sonda headless em anonyig.com/en1/ recebeu HTTP 422 (challenge).
+def parse_anonyig_reels_payload(
+    payload: dict, username: str, *, download_unknown_date: bool = False
+) -> List[ReelMediaItem]:
+    """Parse AnonyIG reels payload using the GraphQL/v2 edge structure.
+
+    Example: parse_anonyig_reels_payload(payload, "alice")
+    """
+    result = payload.get("result") if isinstance(payload, dict) else None
+    edges = result.get("edges") if isinstance(result, dict) else None
+    if not isinstance(edges, list):
+        raw_items = result.get("items") if isinstance(result, dict) else result
+        edges = [{"node": item} for item in raw_items] if isinstance(raw_items, list) else []
+
+    clean_username = _sanitize_username(username)
+    items: List[ReelMediaItem] = []
+    for edge in edges:
+        node = edge.get("node") if isinstance(edge, dict) else None
+        if not isinstance(node, dict):
+            continue
+        taken_at = _extract_taken_at_from_anonyig_post_node(node)
+        if not taken_at and not download_unknown_date:
+            continue
+        media_url, _ = _select_anonyig_post_media(node)
+        if not media_url:
+            continue
+        reel_id = str(node.get("id") or node.get("pk") or "").strip()
+        shortcode = str(node.get("shortcode") or node.get("code") or "").strip()
+        if not reel_id and not shortcode:
+            continue
+        owner = _extract_anonyig_post_owner(node)
+        coauthors = _extract_anonyig_post_coauthors(node)
+        items.append(
+            {
+                "provider": "anonyig",
+                "category": REELS_CATEGORY,
+                "username": clean_username,
+                "reel_id": reel_id or shortcode,
+                "taken_at": taken_at,
+                "instagram_url": f"https://www.instagram.com/reel/{shortcode}/" if shortcode else "",
+                "download_url": media_url,
+                "media_type": "video",
+                "media_fingerprint": (
+                    f"reel:{reel_id or shortcode}" if (reel_id or shortcode) else _extract_media_fingerprint_from_url(media_url)
+                ),
+                "caption": _extract_caption_from_anonyig_post_node(node),
+                "shortcode": shortcode,
+                "owner": owner,
+                "coauthors": coauthors,
+                "authors": _build_anonyig_post_authors(owner, coauthors, clean_username),
+            }
+        )
+    return _dedupe_items(items)
+
+
+# TODO: validar payload real — endpoint reels ainda nao confirmado ao vivo devido a HTTP 422 challenge.
+def filter_anonyig_reel_items_by_config(
+    items: List[ReelMediaItem], reels_config: dict[str, object]
+) -> List[ReelMediaItem]:
+    """Filter parsed reel items by lookback_days, download_unknown_date, and max_items_per_profile."""
+    keep_unknown = bool(reels_config.get("download_unknown_date", False))
+    max_items = int(reels_config.get("max_items_per_profile", 30))
+    since = _build_anonyig_posts_since(reels_config)
+    return _filter_anonyig_post_items_by_since(_dedupe_items(items), since, keep_unknown)[:max_items]
+
+
+def extract_items_anonyig_reels_playwright_diagnostic(
+    *, username: str, reels_config: dict[str, object], headless: bool, timeout_ms: int
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    if sync_playwright is None:
+        return [], "playwright nao esta instalado"
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    payloads: List[dict] = []
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=headless)
+            page = browser.new_page()
+
+            def on_response(response):
+                url_lc = response.url.lower()
+                if "/api/" not in url_lc or "reel" not in url_lc:
+                    return
+                if response.request.resource_type not in {"xhr", "fetch"} or response.status != 200:
+                    return
+                try:
+                    body = response.json()
+                except Exception:
+                    return
+                if isinstance(body, dict):
+                    payloads.append(body)
+
+            page.on("response", on_response)
+            try:
+                page.goto("https://anonyig.com/en1/", timeout=timeout_ms)
+                page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+                page.wait_for_timeout(1200)
+                page.locator("input").first.fill(clean_username)
+                page.locator("input").first.press("Enter")
+                page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+                page.wait_for_timeout(3500)
+                markers = _read_anonyig_page_markers(page)
+                if bool(markers.get("blocked")):
+                    return [], "anonyig blocked/captcha"
+                if bool(markers.get("notFound")):
+                    return [], "anonyig not_found"
+                _click_anonyig_tab(page, "reels")
+                page.wait_for_timeout(3500)
+                if not payloads:
+                    return [], format_provider_failure(
+                        "anonyig", "api_capture", "MissingApiResponse", "empty_unverified", "reels API response not captured"
+                    )
+                keep_unknown = bool(reels_config.get("download_unknown_date", False))
+                items: List[ReelMediaItem] = []
+                for payload in payloads:
+                    items.extend(parse_anonyig_reels_payload(payload, clean_username, download_unknown_date=keep_unknown))
+                return filter_anonyig_reel_items_by_config(items, reels_config), None
+            finally:
+                browser.close()
+    except KeyboardInterrupt:
+        return [], "anonyig interrupted"
+    except TimeoutError:
+        return [], "anonyig timeout"
+    except Exception:
+        return [], "anonyig provider error"

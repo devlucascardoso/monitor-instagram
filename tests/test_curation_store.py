@@ -117,3 +117,16 @@ def test_read_caption_cacheia_ate_invalidar(tmp_path: Path) -> None:
     store.invalidate_cache("pending")
     assert store.read_caption("pending", "alice/posts/2026-12-20/alice_posts_555_1.jpg") == "Atualizada"
 
+
+def test_read_caption_suporta_reels(tmp_path: Path) -> None:
+    _seed_media(tmp_path, "downloads/alice/reels/2026-12-20/alice_reels_r42.mp4", b"vid")
+    meta = tmp_path / "downloads" / "alice" / "reels" / "2026-12-20" / "alice_reels_r42.json"
+    meta.write_text('{"caption": "Legenda do reel"}', encoding="utf-8")
+    _seed_media(tmp_path, "downloads/alice/reels/2026-12-20/alice_reels_reel_101.mp4", b"vid2")
+    meta_id = tmp_path / "downloads" / "alice" / "reels" / "2026-12-20" / "alice_reels_reel_101.json"
+    meta_id.write_text('{"caption": "Legenda com underscore"}', encoding="utf-8")
+    store = CurationStore(tmp_path)
+
+    assert store.read_caption("pending", "alice/reels/2026-12-20/alice_reels_r42.mp4") == "Legenda do reel"
+    assert store.read_caption("pending", "alice/reels/2026-12-20/alice_reels_reel_101.mp4") == "Legenda com underscore"
+

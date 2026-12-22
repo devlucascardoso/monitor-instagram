@@ -151,6 +151,21 @@
             },
             "additionalProperties": false
         },
+        "reels": {
+            "type": "object",
+            "description": "Reels downloader settings. MVP supports recurring lookback only; since/until backfill is reserved.",
+            "properties": {
+                "enabled": {"type": "boolean", "default": false},
+                "lookback_days": {"type": "integer", "default": 3, "minimum": 1, "maximum": 30},
+                "since": {"type": ["string", "null"], "default": null, "format": "date"},
+                "until": {"type": ["string", "null"], "default": null, "format": "date"},
+                "max_pages": {"type": "integer", "default": 1, "minimum": 1, "maximum": 5},
+                "max_items_per_profile": {"type": "integer", "default": 30, "minimum": 1, "maximum": 100},
+                "download_unknown_date": {"type": "boolean", "default": false},
+                "old_non_pinned_streak_limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 100}
+            },
+            "additionalProperties": false
+        },
         "headless": {
             "type": "boolean",
             "description": "Run browser in headless mode (no visible window).",

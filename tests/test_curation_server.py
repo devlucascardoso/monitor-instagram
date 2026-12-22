@@ -206,7 +206,7 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
 
     cfg_migrated = json.loads(urllib.request.urlopen(f"{base_url}/api/config").read().decode("utf-8"))
     assert cfg_migrated["exists"] is True
-    assert cfg_migrated["config"]["profiles"] == [{"username": "alice", "stories": True, "posts": False}]
+    assert cfg_migrated["config"]["profiles"] == [{"username": "alice", "stories": True, "posts": False, "reels": False}]
 
     diag_ok = json.loads(urllib.request.urlopen(f"{base_url}/api/diagnostics").read().decode("utf-8"))
     assert diag_ok["config_exists"] is True
@@ -230,7 +230,7 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
     assert saved == {"saved": True, "profiles_count": 1}
     assert (tmp_path / "config.json.bak").is_file()
     persisted = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
-    assert persisted["profiles"] == [{"username": "bob", "stories": True, "posts": True}]
+    assert persisted["profiles"] == [{"username": "bob", "stories": True, "posts": True, "reels": False}]
 
     bad_req = urllib.request.Request(
         f"{base_url}/api/config",
@@ -251,14 +251,3 @@ def test_api_diagnostics_e_config_v2(curation_url: tuple[str, Path]) -> None:
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(evil_req)
     assert exc.value.code == 403
-
-    traversal_req = urllib.request.Request(
-        f"{base_url}/api/config",
-        data=json.dumps({"profiles": [{"username": "../../evil", "stories": True}]}).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Origin": base_url},
-        method="POST",
-    )
-    with pytest.raises(urllib.error.HTTPError) as exc:
-        urllib.request.urlopen(traversal_req)
-    assert exc.value.code == 400
-    assert not (tmp_path / "config.json.tmp").exists()

@@ -20,6 +20,16 @@ DEFAULT_POSTS_CONFIG: dict[str, object] = {
     "download_unknown_date": False,
     "old_non_pinned_streak_limit": 12,
 }
+DEFAULT_REELS_CONFIG: dict[str, object] = {
+    "enabled": False,
+    "lookback_days": 3,
+    "since": None,
+    "until": None,
+    "max_pages": 1,
+    "max_items_per_profile": 30,
+    "download_unknown_date": False,
+    "old_non_pinned_streak_limit": 12,
+}
 DEFAULT_CATEGORY_PROFILES: dict[str, list[str]] = {}
 POSTS_INT_LIMITS = {
     "lookback_days": (1, 30),
@@ -108,53 +118,65 @@ def _is_all_profile_list(value: object) -> bool:
     )
 
 
-def _read_bool_setting(settings: dict[str, object], key: str) -> bool:
+def _read_bool_setting(settings: dict[str, object], key: str, section: str = "posts") -> bool:
     raw = settings.get(key)
     if isinstance(raw, bool):
         return raw
-    raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado booleano true/false")
+    raise ValueError(f"{section}.{key} invalido: {raw!r}. Esperado booleano true/false")
 
 
-def _read_int_setting(settings: dict[str, object], key: str, minimum: int, maximum: int) -> int:
+def _read_int_setting(
+    settings: dict[str, object], key: str, minimum: int, maximum: int, section: str = "posts"
+) -> int:
     raw = settings.get(key)
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
+        raise ValueError(f"{section}.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
     if raw < minimum or raw > maximum:
-        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
+        raise ValueError(f"{section}.{key} invalido: {raw!r}. Esperado inteiro entre {minimum} e {maximum}")
     return raw
 
 
-def _read_optional_date_setting(settings: dict[str, object], key: str) -> str | None:
+def _read_optional_date_setting(settings: dict[str, object], key: str, section: str = "posts") -> str | None:
     raw = settings.get(key)
     if raw in (None, ""):
         return None
     if not isinstance(raw, str):
-        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null")
+        raise ValueError(f"{section}.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null")
     try:
         date.fromisoformat(raw)
     except ValueError as exc:
-        raise ValueError(f"posts.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null") from exc
+        raise ValueError(f"{section}.{key} invalido: {raw!r}. Esperado data YYYY-MM-DD ou null") from exc
     return raw
 
 
-def normalize_posts_config(value: object) -> dict[str, object]:
+def _normalize_windowed_category_config(
+    value: object, *, section: str, defaults: dict[str, object]
+) -> dict[str, object]:
     if not isinstance(value, dict):
-        raise ValueError(f"posts invalido: {value!r}. Esperado objeto com configuracao de posts")
+        raise ValueError(f"{section} invalido: {value!r}. Esperado objeto com configuracao de {section}")
 
-    settings = dict(DEFAULT_POSTS_CONFIG)
+    settings = dict(defaults)
     settings.update(value)
     out: dict[str, object] = {
-        "enabled": _read_bool_setting(settings, "enabled"),
-        "download_unknown_date": _read_bool_setting(settings, "download_unknown_date"),
+        "enabled": _read_bool_setting(settings, "enabled", section),
+        "download_unknown_date": _read_bool_setting(settings, "download_unknown_date", section),
     }
     for key, (minimum, maximum) in POSTS_INT_LIMITS.items():
-        out[key] = _read_int_setting(settings, key, minimum, maximum)
+        out[key] = _read_int_setting(settings, key, minimum, maximum, section)
 
-    out["since"] = _read_optional_date_setting(settings, "since")
-    out["until"] = _read_optional_date_setting(settings, "until")
+    out["since"] = _read_optional_date_setting(settings, "since", section)
+    out["until"] = _read_optional_date_setting(settings, "until", section)
     if bool(out["enabled"]) and (out["since"] or out["until"]):
-        raise ValueError("posts.since/until invalidos no MVP. Esperado null; backfill ainda nao suportado")
+        raise ValueError(f"{section}.since/until invalidos no MVP. Esperado null; backfill ainda nao suportado")
     return out
+
+
+def normalize_posts_config(value: object) -> dict[str, object]:
+    return _normalize_windowed_category_config(value, section="posts", defaults=DEFAULT_POSTS_CONFIG)
+
+
+def normalize_reels_config(value: object) -> dict[str, object]:
+    return _normalize_windowed_category_config(value, section="reels", defaults=DEFAULT_REELS_CONFIG)
 
 
 DEFAULT_CONFIG: dict = {
@@ -166,6 +188,7 @@ DEFAULT_CONFIG: dict = {
     "categories": [MISSION_CATEGORY],
     "provider_preference": ["anonyig", "instasaved"],
     "posts": DEFAULT_POSTS_CONFIG,
+    "reels": DEFAULT_REELS_CONFIG,
     "headless": True,
     "timeouts": {
         "page_load_ms": 30000,
@@ -248,6 +271,7 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
     cfg["categories"] = normalize_categories(cfg["categories"])
     cfg["provider_preference"] = normalize_provider_preference(cfg.get("provider_preference"))
     cfg["posts"] = normalize_posts_config(cfg.get("posts"))
+    cfg["reels"] = normalize_reels_config(cfg.get("reels"))
 
     cfg["profiles"] = normalize_profile_list(cfg["profiles"], key="profiles")
     cfg["category_profiles"] = normalize_category_profiles(cfg.get("category_profiles"))
