@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
@@ -6,7 +7,9 @@ from typing import Dict, List, Optional, Tuple
 import requests
 
 from ..config_runtime import MISSION_CATEGORY
+from ..highlights import HIGHLIGHTS_CATEGORY, HighlightMediaItem
 from ..posts import POSTS_CATEGORY, PostMediaItem
+from ..reels import REELS_CATEGORY, ReelMediaItem
 from ..reporting import LOGGER
 from .common import (
     _dedupe_items,
@@ -365,5 +368,242 @@ def extract_items_storynavigation_posts_api(
             last_error = format_provider_exception("storynavigation", "posts_request", exc)
         if attempt < attempts:
             LOGGER.warning("StoryNavigation posts tentativa %s/%s falhou para @%s: %s", attempt, attempts, clean_username, last_error)
+            time.sleep(min(5, 2 ** (attempt - 1)))
+    return [], last_error
+
+
+def _parse_storynavigation_reels(
+    payload: object,
+    username: str,
+    reels_config: dict,
+    reference_now: Optional[datetime] = None,
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    if not isinstance(payload, list):
+        return [], format_provider_failure(
+            "storynavigation", "reels_payload", "InvalidPayload", "provider_error", "expected list reels payload"
+        )
+    now_utc = reference_now or datetime.now(timezone.utc)
+    max_items = max(1, int(reels_config.get("max_items_per_profile", 30)))
+    clean_username = _sanitize_username(username)
+    items: List[ReelMediaItem] = []
+    for node in payload:
+        if not isinstance(node, dict):
+            continue
+        is_video = bool(node.get("isVideo")) or str(node.get("type") or "").strip().lower() == "video"
+        sidecar = node.get("sidecarItems")
+        if not is_video or (isinstance(sidecar, list) and sidecar):
+            continue
+        video_url = _decode_storynavigation_url(node.get("videoUrl"))
+        reel_id = str(node.get("id") or "").strip()
+        if not video_url or not reel_id:
+            continue
+        taken_at = _parse_storynavigation_datetime(node.get("createdTime"))
+        if not _is_post_within_lookback(taken_at, reels_config, now_utc):
+            continue
+        taken_at_iso = taken_at.isoformat().replace("+00:00", "Z") if taken_at else ""
+        items.append(
+            {
+                "provider": "storynavigation",
+                "category": REELS_CATEGORY,
+                "username": clean_username,
+                "reel_id": reel_id,
+                "taken_at": taken_at_iso,
+                "instagram_url": "",
+                "download_url": video_url,
+                "media_type": "video",
+                "media_fingerprint": f"reel:{reel_id}",
+                "caption": str(node.get("caption") or "").strip(),
+                "shortcode": "",
+                "owner": clean_username,
+                "coauthors": [],
+                "authors": [clean_username],
+            }
+        )
+        if len(items) >= max_items:
+            return _dedupe_items(items)[:max_items], None
+    return _dedupe_items(items), None
+
+
+def _derive_storynavigation_highlight_item_id(story: dict, media_url: str) -> str:
+    raw_id = _extract_storynavigation_story_pk(story.get("id"))
+    if raw_id:
+        return raw_id
+    # Live /get-highlight-stories responses omit per-item IDs; hash the stable media fingerprint.
+    fp = _extract_media_fingerprint_from_url(media_url) or media_url
+    return hashlib.sha1(fp.encode("utf-8")).hexdigest()[:12]
+
+
+def _parse_storynavigation_highlights(
+    albums_payload: object,
+    stories_by_album_id: Dict[str, object],
+    username: str,
+    *,
+    max_albums: int = 10,
+    max_items: int = 50,
+) -> List[HighlightMediaItem]:
+    raw_albums = albums_payload.get("highlights") if isinstance(albums_payload, dict) else albums_payload
+    if not isinstance(raw_albums, list):
+        return []
+    clean_username = _sanitize_username(username)
+    items: List[HighlightMediaItem] = []
+    for album in raw_albums[: max(1, max_albums)]:
+        if not isinstance(album, dict):
+            continue
+        highlight_id = str(album.get("id") or "").strip()
+        if not highlight_id:
+            continue
+        title = str(album.get("title") or "").strip()
+        cover_url = _decode_storynavigation_url(album.get("image"))
+        owner = str(album.get("username") or clean_username).strip() or clean_username
+        raw_stories = stories_by_album_id.get(highlight_id)
+        if not isinstance(raw_stories, list):
+            continue
+        for story in raw_stories:
+            if not isinstance(story, dict):
+                continue
+            media_url, media_type = _pick_storynavigation_story_media(story)
+            if not media_url:
+                continue
+            item_id = _derive_storynavigation_highlight_item_id(story, media_url)
+            taken_at = _parse_storynavigation_datetime(story.get("createdTime"))
+            taken_at_iso = taken_at.isoformat().replace("+00:00", "Z") if taken_at else ""
+            items.append(
+                {
+                    "provider": "storynavigation",
+                    "category": HIGHLIGHTS_CATEGORY,
+                    "username": clean_username,
+                    "highlight_id": highlight_id,
+                    "title": title,
+                    "cover_url": cover_url,
+                    "owner": owner,
+                    "item_id": item_id,
+                    "taken_at": taken_at_iso,
+                    "download_url": media_url,
+                    "media_type": media_type or "image",
+                    "media_fingerprint": f"highlight:{highlight_id}:{item_id}",
+                }
+            )
+            if len(items) >= max_items:
+                return _dedupe_items(items)[:max_items]
+    return _dedupe_items(items)
+
+
+def _run_storynavigation_reels_attempt(
+    username: str,
+    reels_config: dict,
+    timeout_s: int,
+    reference_now: Optional[datetime],
+    session: Optional[requests.Session],
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    active, headers, err = _create_storynavigation_session(username, timeout_s, session=session)
+    if err or active is None:
+        return [], err
+    response = active.post(f"{STORYNAVIGATION_BASE_URL}/get-user-medias", headers=headers, json={"user_name": username}, timeout=timeout_s)
+    if response.status_code != 200:
+        return [], format_provider_failure(
+            "storynavigation", "reels_response", "HttpStatus", "provider_error", f"status={response.status_code}"
+        )
+    return _parse_storynavigation_reels(response.json(), username, reels_config, reference_now=reference_now)
+
+
+def _run_storynavigation_highlights_attempt(
+    username: str,
+    highlights_config: dict,
+    timeout_s: int,
+    session: Optional[requests.Session],
+) -> Tuple[List[HighlightMediaItem], Optional[str]]:
+    active, headers, err = _create_storynavigation_session(username, timeout_s, session=session)
+    if err or active is None:
+        return [], err
+    profile, err = _fetch_storynavigation_profile(active, headers, username, timeout_s)
+    if err or profile is None:
+        return [], err
+    account_info = profile.get("accountInfo") if isinstance(profile.get("accountInfo"), dict) else {}
+    uid = account_info.get("id")
+    hl_resp = active.post(
+        f"{STORYNAVIGATION_BASE_URL}/get-user-highlights",
+        headers=headers,
+        json={"userName": username, "userId": uid},
+        timeout=timeout_s,
+    )
+    if hl_resp.status_code != 200:
+        return [], format_provider_failure(
+            "storynavigation", "highlights_response", "HttpStatus", "provider_error", f"status={hl_resp.status_code}"
+        )
+    albums_payload = hl_resp.json()
+    raw_albums = albums_payload.get("highlights") if isinstance(albums_payload, dict) else albums_payload
+    if not isinstance(raw_albums, list):
+        return [], format_provider_failure(
+            "storynavigation", "highlights_payload", "InvalidPayload", "provider_error", "expected highlights list"
+        )
+    max_albums = max(1, int(highlights_config.get("max_albums_per_profile", 10)))
+    max_items = max(1, int(highlights_config.get("max_items_per_profile", 50)))
+    stories_by_album: Dict[str, object] = {}
+    for album in raw_albums[:max_albums]:
+        if not isinstance(album, dict):
+            continue
+        hid = str(album.get("id") or "").strip()
+        if not hid:
+            continue
+        st_resp = active.post(
+            f"{STORYNAVIGATION_BASE_URL}/get-highlight-stories",
+            headers=headers,
+            json={"highlightId": hid},
+            timeout=timeout_s,
+        )
+        if st_resp.status_code == 200:
+            stories_by_album[hid] = st_resp.json()
+    return _parse_storynavigation_highlights(
+        albums_payload, stories_by_album, username, max_albums=max_albums, max_items=max_items
+    ), None
+
+
+def extract_items_storynavigation_reels_api(
+    *,
+    username: str,
+    reels_config: dict,
+    timeout_s: int,
+    retries: int,
+    reference_now: Optional[datetime] = None,
+    session: Optional[requests.Session] = None,
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    """Extract recent reels (video posts) for a public profile using storynavigation.com."""
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    last_error: Optional[str] = None
+    attempts = max(1, retries)
+    for attempt in range(1, attempts + 1):
+        try:
+            return _run_storynavigation_reels_attempt(clean_username, reels_config, timeout_s, reference_now, session)
+        except Exception as exc:
+            last_error = format_provider_exception("storynavigation", "reels_request", exc)
+        if attempt < attempts:
+            LOGGER.warning("StoryNavigation reels tentativa %s/%s falhou para @%s: %s", attempt, attempts, clean_username, last_error)
+            time.sleep(min(5, 2 ** (attempt - 1)))
+    return [], last_error
+
+
+def extract_items_storynavigation_highlights_api(
+    *,
+    username: str,
+    highlights_config: dict,
+    timeout_s: int,
+    retries: int,
+    session: Optional[requests.Session] = None,
+) -> Tuple[List[HighlightMediaItem], Optional[str]]:
+    """Extract public highlight albums and stories using storynavigation.com."""
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    last_error: Optional[str] = None
+    attempts = max(1, retries)
+    for attempt in range(1, attempts + 1):
+        try:
+            return _run_storynavigation_highlights_attempt(clean_username, highlights_config, timeout_s, session)
+        except Exception as exc:
+            last_error = format_provider_exception("storynavigation", "highlights_request", exc)
+        if attempt < attempts:
+            LOGGER.warning("StoryNavigation highlights tentativa %s/%s falhou para @%s: %s", attempt, attempts, clean_username, last_error)
             time.sleep(min(5, 2 ** (attempt - 1)))
     return [], last_error

@@ -41,7 +41,7 @@ def test_process_reels_profile_downloads_and_dedupes(tmp_path: Path, monkeypatch
         downloads.append(str(dest))
         return True
 
-    cfg = {"reels": dict(DEFAULT_REELS_CONFIG, enabled=True), "headless": True}
+    cfg = {"reels": dict(DEFAULT_REELS_CONFIG, enabled=True), "provider_preference": ["anonyig"], "headless": True}
     first = reels_runtime.process_reels_profile(
         username="alice",
         cfg=cfg,
@@ -78,7 +78,7 @@ def test_process_reels_profile_classifica_erro_provider(tmp_path: Path, monkeypa
         "extract_items_anonyig_reels_playwright_diagnostic",
         lambda **kwargs: ([], "anonyig timeout"),
     )
-    cfg = {"reels": dict(DEFAULT_REELS_CONFIG, enabled=True), "headless": True}
+    cfg = {"reels": dict(DEFAULT_REELS_CONFIG, enabled=True), "provider_preference": ["anonyig"], "headless": True}
     stats = reels_runtime.process_reels_profile(
         username="alice",
         cfg=cfg,

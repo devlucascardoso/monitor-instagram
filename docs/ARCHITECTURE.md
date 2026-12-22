@@ -4,9 +4,11 @@
 - Operational goal: avoid missing public content from monitored Instagram profiles in recurring local runs.
 - Active categories in runtime:
   - `stories` (primary): multi-provider fallback (`anonyig` v2, `storynavigation`, `sssinstagram`, `instasaved`).
-  - `posts` (MVP): recurring window via `lookback_days` (`posts.py`, `posts_runtime.py`), per-post JSON metadata, isolated `state/*_posts_seen.json`.
+  - `posts`: recurring window via `lookback_days` (`posts.py`, `posts_runtime.py`), per-post JSON metadata, isolated `state/*_posts_seen.json`.
+  - `reels`: recurring window via `lookback_days` (`reels.py`, `reels_runtime.py`), multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), per-reel JSON metadata, isolated `state/*_reels_seen.json`.
+  - `highlights`: album-grouped downloads (`highlights.py`, `highlights_runtime.py`), multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), `highlight_metadata.json`, Windows-safe filenames, isolated `state/*_highlights_seen.json`.
 - Config v2 (`config_v2.py`) provides a profile-centric format with `monitor-instagram config migrate`.
-- Local Split-View media curation UI (`scripts/curar_midia.py`, `curation_server.py`, `curation_store.py`, `curation_ui.html`) runs on `127.0.0.1` with same-origin CSRF protection on mutating endpoints.
+- Local web control panel (`scripts/curar_midia.py`, `curation_server.py`, `curation_store.py`, `curation_ui.html`) runs on `127.0.0.1` with Library, Diagnostics, and Profiles/Config v2 tabs, protected by same-origin CSRF checks and Instagram handle validation.
 
 ## Current Development State
 - Runtime architecture:

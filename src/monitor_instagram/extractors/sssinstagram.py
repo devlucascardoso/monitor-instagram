@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from ..config_runtime import MISSION_CATEGORY
+from ..highlights import HIGHLIGHTS_CATEGORY, HighlightMediaItem
 from ..posts import POSTS_CATEGORY, PostMediaItem
+from ..reels import REELS_CATEGORY, ReelMediaItem
 from .common import (
     _dedupe_items,
     _extract_media_fingerprint_from_url,
@@ -303,3 +305,251 @@ def extract_items_sssinstagram_posts_playwright(
             "sssinstagram", "api_capture", "MissingApiResponse", "empty_unverified", "posts response not captured"
         )
     return _parse_sssinstagram_posts(captured["posts"], clean_username, posts_config, reference_now=reference_now)
+
+
+def _parse_sssinstagram_reels(
+    payload: object,
+    username: str,
+    reels_config: dict,
+    reference_now: Optional[datetime] = None,
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("result"), dict):
+        return [], format_provider_failure(
+            "sssinstagram", "reels_payload", "InvalidPayload", "provider_error", "expected result object"
+        )
+    raw_items = payload["result"].get("items")
+    if not isinstance(raw_items, list):
+        return [], format_provider_failure(
+            "sssinstagram", "reels_payload", "InvalidPayload", "provider_error", "expected items list"
+        )
+    now_utc = reference_now or datetime.now(timezone.utc)
+    max_items = max(1, int(reels_config.get("max_items_per_profile", 30)))
+    clean_username = _sanitize_username(username)
+    out: List[ReelMediaItem] = []
+    for node in raw_items:
+        if not isinstance(node, dict):
+            continue
+        product_type = str(node.get("productType") or "").strip().lower()
+        permalink = str(node.get("permalink") or "").strip()
+        is_clip = product_type == "clips" or "/reel/" in permalink.lower()
+        if not is_clip:
+            continue
+        taken_at = _parse_sssinstagram_taken_at(node.get("takenAt"))
+        if not _is_within_lookback(taken_at, reels_config, now_utc):
+            continue
+        media_list = node.get("media") if isinstance(node.get("media"), list) and node.get("media") else [node]
+        video_url = _pick_sssinstagram_url(media_list[0]) if isinstance(media_list[0], dict) else ""
+        reel_id = str(node.get("id") or "").strip()
+        if not video_url or not reel_id:
+            continue
+        owner_obj = node.get("owner") if isinstance(node.get("owner"), dict) else {}
+        owner = str(owner_obj.get("username") or clean_username).strip() or clean_username
+        coauthors = _extract_sssinstagram_usernames(node.get("coauthors"))
+        authors = list(dict.fromkeys([owner, *coauthors, clean_username]))
+        out.append(
+            {
+                "provider": "sssinstagram",
+                "category": REELS_CATEGORY,
+                "username": clean_username,
+                "reel_id": reel_id,
+                "taken_at": taken_at.isoformat().replace("+00:00", "Z") if taken_at else "",
+                "instagram_url": permalink,
+                "download_url": video_url,
+                "media_type": "video",
+                "media_fingerprint": f"reel:{reel_id}",
+                "caption": str(node.get("caption") or "").strip(),
+                "shortcode": str(node.get("shortcode") or "").strip(),
+                "owner": owner,
+                "coauthors": coauthors,
+                "authors": authors,
+            }
+        )
+        if len(out) >= max_items:
+            return _dedupe_items(out)[:max_items], None
+    return _dedupe_items(out), None
+
+
+def _parse_sssinstagram_highlights(
+    albums_payload: object,
+    stories_by_album_id: Dict[str, object],
+    username: str,
+    *,
+    max_albums: int = 10,
+    max_items: int = 50,
+) -> List[HighlightMediaItem]:
+    if not isinstance(albums_payload, dict) or not isinstance(albums_payload.get("result"), dict):
+        return []
+    raw_albums = albums_payload["result"].get("items")
+    if not isinstance(raw_albums, list):
+        return []
+    clean_username = _sanitize_username(username)
+    out: List[HighlightMediaItem] = []
+    for album in raw_albums[: max(1, max_albums)]:
+        if not isinstance(album, dict):
+            continue
+        highlight_id = str(album.get("id") or "").strip()
+        if not highlight_id:
+            continue
+        title = str(album.get("title") or "").strip()
+        cover_url = _pick_sssinstagram_url({"url": album.get("coverImageUrlDownloadable") or album.get("coverImageUrl")})
+        owner_obj = album.get("owner") if isinstance(album.get("owner"), dict) else {}
+        owner = str(owner_obj.get("username") or clean_username).strip() or clean_username
+        st_payload = stories_by_album_id.get(highlight_id)
+        raw_items = (
+            st_payload["result"].get("items")
+            if isinstance(st_payload, dict) and isinstance(st_payload.get("result"), dict)
+            else None
+        )
+        if not isinstance(raw_items, list):
+            continue
+        for raw_item in raw_items:
+            if not isinstance(raw_item, dict):
+                continue
+            media_url = _pick_sssinstagram_url(raw_item)
+            item_id = str(raw_item.get("id") or "").strip()
+            if not media_url or not item_id:
+                continue
+            raw_type = str(raw_item.get("type") or "").strip().lower()
+            media_type = raw_type if raw_type in {"image", "video"} else _infer_media_type_from_url(media_url)
+            taken_at = _parse_sssinstagram_taken_at(raw_item.get("takenAt"))
+            out.append(
+                {
+                    "provider": "sssinstagram",
+                    "category": HIGHLIGHTS_CATEGORY,
+                    "username": clean_username,
+                    "highlight_id": highlight_id,
+                    "title": title,
+                    "cover_url": cover_url,
+                    "owner": owner,
+                    "item_id": item_id,
+                    "taken_at": taken_at.isoformat().replace("+00:00", "Z") if taken_at else "",
+                    "download_url": media_url,
+                    "media_type": media_type or "image",
+                    "media_fingerprint": f"highlight:{highlight_id}:{item_id}",
+                }
+            )
+            if len(out) >= max_items:
+                return _dedupe_items(out)[:max_items]
+    return _dedupe_items(out)
+
+
+def _capture_sssinstagram_highlights(
+    *, username: str, headless: bool, timeout_ms: int, max_albums: int
+) -> Tuple[Dict[str, object], Dict[str, object], Optional[str]]:
+    if sync_playwright is None:
+        return {}, {}, format_provider_failure(
+            "sssinstagram", "dependency", "PlaywrightMissing", "provider_error", "playwright not installed"
+        )
+    captured: Dict[str, object] = {}
+    stories_by_album: Dict[str, object] = {}
+    last_album_stories: List[object] = []
+    stage = "browser_launch"
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=headless)
+            context = browser.new_context(user_agent=SSSINSTAGRAM_UA)
+            page = context.new_page()
+
+            def _on_response(resp: object) -> None:
+                if SSSINSTAGRAM_API_HOST not in resp.url or resp.status != 200:
+                    return
+                key = resp.url.rsplit("/", 1)[-1].split("?", 1)[0]
+                try:
+                    body = resp.json()
+                except Exception:
+                    return
+                if key == "highlightStories":
+                    last_album_stories.append(body)
+                else:
+                    captured[key] = body
+
+            page.on("response", _on_response)
+            stage = "navigate"
+            page.goto(SSSINSTAGRAM_URL, timeout=timeout_ms, wait_until="domcontentloaded")
+            page.wait_for_timeout(2000)
+            stage = "search"
+            inp = page.locator('input[type="text"], input[type="search"], input[type="url"], input:not([type])').first
+            inp.fill(username, timeout=min(10000, timeout_ms))
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(7000)
+            stage = "highlights_tab"
+            hl_btn = page.locator("button").filter(has_text="HIGHLIGHTS").first
+            hl_btn.wait_for(state="visible", timeout=min(15000, max(5000, timeout_ms)))
+            hl_btn.click(timeout=5000)
+            page.wait_for_timeout(5000)
+            hl_payload = captured.get("highlights")
+            raw_albums = (
+                hl_payload["result"].get("items")
+                if isinstance(hl_payload, dict) and isinstance(hl_payload.get("result"), dict)
+                else []
+            )
+            stage = "highlight_stories"
+            cards = page.locator("li.highlights-component__highlight")
+            count = min(max(1, max_albums), len(raw_albums) if isinstance(raw_albums, list) else 0, cards.count())
+            for idx in range(count):
+                album = raw_albums[idx]
+                hid = str(album.get("id") or "").strip() if isinstance(album, dict) else ""
+                if not hid:
+                    continue
+                before = len(last_album_stories)
+                cards.nth(idx).click(timeout=5000)
+                page.wait_for_timeout(4500)
+                if len(last_album_stories) > before:
+                    stories_by_album[hid] = last_album_stories[-1]
+            browser.close()
+        return captured, stories_by_album, None
+    except Exception as exc:
+        return captured, stories_by_album, format_provider_exception("sssinstagram", stage, exc)
+
+
+def extract_items_sssinstagram_reels_playwright(
+    *,
+    username: str,
+    reels_config: dict,
+    headless: bool,
+    timeout_ms: int,
+    reference_now: Optional[datetime] = None,
+) -> Tuple[List[ReelMediaItem], Optional[str]]:
+    """Extract recent reels (productType=='clips') from sssinstagram.com posts v2 API."""
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    captured, err = _capture_sssinstagram_payloads(
+        username=clean_username, headless=headless, timeout_ms=timeout_ms, click_stories=False
+    )
+    if err and "posts" not in captured:
+        return [], err
+    profile_err = _check_sssinstagram_user_info(captured, clean_username)
+    if profile_err:
+        return [], profile_err
+    if "posts" not in captured:
+        return [], format_provider_failure(
+            "sssinstagram", "api_capture", "MissingApiResponse", "empty_unverified", "posts response not captured for reels"
+        )
+    return _parse_sssinstagram_reels(captured["posts"], clean_username, reels_config, reference_now=reference_now)
+
+
+def extract_items_sssinstagram_highlights_playwright(
+    *, username: str, highlights_config: dict, headless: bool, timeout_ms: int
+) -> Tuple[List[HighlightMediaItem], Optional[str]]:
+    """Extract public highlight albums and stories using sssinstagram.com."""
+    clean_username = _sanitize_username(username)
+    if not clean_username:
+        return [], "username invalido"
+    max_albums = max(1, int(highlights_config.get("max_albums_per_profile", 10)))
+    max_items = max(1, int(highlights_config.get("max_items_per_profile", 50)))
+    captured, stories_by_album, err = _capture_sssinstagram_highlights(
+        username=clean_username, headless=headless, timeout_ms=timeout_ms, max_albums=max_albums
+    )
+    if err and "highlights" not in captured:
+        return [], err
+    profile_err = _check_sssinstagram_user_info(captured, clean_username)
+    if profile_err:
+        return [], profile_err
+    if "highlights" not in captured:
+        return [], format_provider_failure(
+            "sssinstagram", "api_capture", "MissingApiResponse", "empty_unverified", "highlights response not captured"
+        )
+    return _parse_sssinstagram_highlights(
+        captured["highlights"], stories_by_album, clean_username, max_albums=max_albums, max_items=max_items
+    ), None

@@ -41,7 +41,7 @@ def test_process_highlights_profile_downloads_and_dedupes(tmp_path: Path, monkey
         downloads.append(str(dest))
         return True
 
-    cfg = {"highlights": dict(DEFAULT_HIGHLIGHTS_CONFIG, enabled=True), "headless": True}
+    cfg = {"highlights": dict(DEFAULT_HIGHLIGHTS_CONFIG, enabled=True), "provider_preference": ["anonyig"], "headless": True}
     first = highlights_runtime.process_highlights_profile(
         username="alice",
         cfg=cfg,
@@ -80,7 +80,7 @@ def test_process_highlights_profile_classifica_erro_provider(tmp_path: Path, mon
         "extract_items_anonyig_highlights_playwright_diagnostic",
         lambda **kwargs: ([], "anonyig not_found"),
     )
-    cfg = {"highlights": dict(DEFAULT_HIGHLIGHTS_CONFIG, enabled=True), "headless": True}
+    cfg = {"highlights": dict(DEFAULT_HIGHLIGHTS_CONFIG, enabled=True), "provider_preference": ["anonyig"], "headless": True}
     stats = highlights_runtime.process_highlights_profile(
         username="alice",
         cfg=cfg,

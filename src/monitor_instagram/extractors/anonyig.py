@@ -715,11 +715,10 @@ def extract_items_anonyig_playwright(*, username: str, category: str, headless: 
     return items
 
 
-# TODO: validar payload real — sonda headless em anonyig.com/en1/ recebeu HTTP 422 (challenge).
 def parse_anonyig_reels_payload(
     payload: dict, username: str, *, download_unknown_date: bool = False
 ) -> List[ReelMediaItem]:
-    """Parse AnonyIG reels payload using the GraphQL/v2 edge structure.
+    """Parse AnonyIG reels payload (API v2 items with productType=='clips' or GraphQL edges).
 
     Example: parse_anonyig_reels_payload(payload, "alice")
     """
@@ -735,10 +734,22 @@ def parse_anonyig_reels_payload(
         node = edge.get("node") if isinstance(edge, dict) else None
         if not isinstance(node, dict):
             continue
-        taken_at = _extract_taken_at_from_anonyig_post_node(node)
+        product_type = str(node.get("productType") or "").strip().lower()
+        permalink = str(node.get("permalink") or "").strip()
+        if product_type and product_type != "clips" and "/reel/" not in permalink.lower():
+            continue
+        taken_at = _extract_taken_at_from_anonyig_post_node(node) or _extract_taken_at_from_anonyig_post_node(
+            {"taken_at": node.get("takenAt")}
+        )
         if not taken_at and not download_unknown_date:
             continue
         media_url, _ = _select_anonyig_post_media(node)
+        if not media_url:
+            media_list = node.get("media") if isinstance(node.get("media"), list) else []
+            if media_list and isinstance(media_list[0], dict):
+                media_url, _ = _extract_anonyig_v2_media_url(media_list[0])
+            else:
+                media_url, _ = _extract_anonyig_v2_media_url(node)
         if not media_url:
             continue
         reel_id = str(node.get("id") or node.get("pk") or "").strip()
@@ -754,7 +765,7 @@ def parse_anonyig_reels_payload(
                 "username": clean_username,
                 "reel_id": reel_id or shortcode,
                 "taken_at": taken_at,
-                "instagram_url": f"https://www.instagram.com/reel/{shortcode}/" if shortcode else "",
+                "instagram_url": permalink or (f"https://www.instagram.com/reel/{shortcode}/" if shortcode else ""),
                 "download_url": media_url,
                 "media_type": "video",
                 "media_fingerprint": (
@@ -770,7 +781,6 @@ def parse_anonyig_reels_payload(
     return _dedupe_items(items)
 
 
-# TODO: validar payload real — endpoint reels ainda nao confirmado ao vivo devido a HTTP 422 challenge.
 def filter_anonyig_reel_items_by_config(
     items: List[ReelMediaItem], reels_config: dict[str, object]
 ) -> List[ReelMediaItem]:
@@ -797,7 +807,7 @@ def extract_items_anonyig_reels_playwright_diagnostic(
 
             def on_response(response):
                 url_lc = response.url.lower()
-                if "/api/" not in url_lc or "reel" not in url_lc:
+                if "/api/" not in url_lc or ("reel" not in url_lc and "/posts" not in url_lc):
                     return
                 if response.request.resource_type not in {"xhr", "fetch"} or response.status != 200:
                     return
@@ -843,16 +853,18 @@ def extract_items_anonyig_reels_playwright_diagnostic(
         return [], "anonyig provider error"
 
 
-# TODO: validar payload real — sonda headless em anonyig.com/en1/ recebeu HTTP 422 (challenge).
 def parse_anonyig_highlights_payload(
     payload: dict, username: str, *, max_albums: int = 10, max_items: int = 50
 ) -> List[HighlightMediaItem]:
-    """Parse AnonyIG highlights albums and media items into flat HighlightMediaItem entries.
+    """Parse AnonyIG highlights albums and media items (supports API v2 items and albums shapes).
 
     Example: parse_anonyig_highlights_payload(payload, "alice")
     """
     result = payload.get("result") if isinstance(payload, dict) else None
-    albums = result.get("albums") if isinstance(result, dict) else result
+    if isinstance(result, dict):
+        albums = result.get("albums") if isinstance(result.get("albums"), list) else result.get("items")
+    else:
+        albums = result
     if not isinstance(albums, list):
         return []
 
@@ -865,7 +877,7 @@ def parse_anonyig_highlights_payload(
         if not highlight_id:
             continue
         title = str(album.get("title") or "").strip()
-        cover_url = str(album.get("cover_url") or "").strip()
+        cover_url = str(album.get("coverImageUrl") or album.get("cover_url") or "").strip()
         owner = _extract_anonyig_post_owner(album) or clean_username
         raw_items = album.get("items") if isinstance(album.get("items"), list) else []
         for raw_item in raw_items:
@@ -873,10 +885,15 @@ def parse_anonyig_highlights_payload(
                 continue
             media_url, media_type = _select_anonyig_post_media(raw_item)
             if not media_url:
+                media_url, media_type = _extract_anonyig_v2_media_url(raw_item)
+            if not media_url:
                 continue
             item_id = str(raw_item.get("id") or raw_item.get("pk") or "").strip()
             if not item_id:
                 continue
+            taken_at = _extract_taken_at_from_anonyig_post_node(raw_item) or _extract_taken_at_from_anonyig_post_node(
+                {"taken_at": raw_item.get("takenAt")}
+            )
             items.append(
                 {
                     "provider": "anonyig",
@@ -887,7 +904,7 @@ def parse_anonyig_highlights_payload(
                     "cover_url": cover_url,
                     "owner": owner,
                     "item_id": item_id,
-                    "taken_at": _extract_taken_at_from_anonyig_post_node(raw_item),
+                    "taken_at": taken_at,
                     "download_url": media_url,
                     "media_type": media_type or "image",
                     "media_fingerprint": f"highlight:{highlight_id}:{item_id}",
@@ -898,7 +915,6 @@ def parse_anonyig_highlights_payload(
     return _dedupe_items(items)
 
 
-# TODO: validar payload real — endpoint highlights ainda nao confirmado ao vivo devido a HTTP 422 challenge.
 def extract_items_anonyig_highlights_playwright_diagnostic(
     *, username: str, highlights_config: dict[str, object], headless: bool, timeout_ms: int
 ) -> Tuple[List[HighlightMediaItem], Optional[str]]:

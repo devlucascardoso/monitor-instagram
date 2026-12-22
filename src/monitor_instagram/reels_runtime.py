@@ -14,6 +14,8 @@ from .download import (
 )
 from .extractors.anonyig import extract_items_anonyig_reels_playwright_diagnostic
 from .extractors.common import _dedupe_items, _sanitize_username, build_dedupe_key
+from .extractors.sssinstagram import extract_items_sssinstagram_reels_playwright
+from .extractors.storynavigation import extract_items_storynavigation_reels_api
 from .reels import (
     REELS_CATEGORY,
     ReelMediaItem,
@@ -27,22 +29,57 @@ from .state_store import load_seen_keys, save_seen_keys
 DownloadCallable = Callable[[str, str, str, int, int], bool]
 
 
-def extract_reel_items(
-    *, username: str, cfg: dict, timeout_ms: int
-) -> tuple[list[ReelMediaItem], dict[str, int], list[str], dict[str, str]]:
-    """Extract downloadable reels for one profile via AnonyIG.
-
-    Example: extract_reel_items(username="alice", cfg=cfg, timeout_ms=30000)
-    """
-    items, error = extract_items_anonyig_reels_playwright_diagnostic(
+def _call_reels_provider(*, provider: str, username: str, cfg: dict, timeout_ms: int) -> tuple[list[ReelMediaItem], str | None]:
+    if provider == "storynavigation":
+        timeouts = cfg.get("timeouts") if isinstance(cfg.get("timeouts"), dict) else {}
+        return extract_items_storynavigation_reels_api(
+            username=username,
+            reels_config=cfg["reels"],
+            timeout_s=max(5, int(timeout_ms / 1000)),
+            retries=max(1, int(timeouts.get("extract_retries", 2))),
+        )
+    if provider == "sssinstagram":
+        return extract_items_sssinstagram_reels_playwright(
+            username=username,
+            reels_config=cfg["reels"],
+            headless=bool(cfg.get("headless", True)),
+            timeout_ms=timeout_ms,
+        )
+    return extract_items_anonyig_reels_playwright_diagnostic(
         username=username,
         reels_config=cfg["reels"],
         headless=bool(cfg.get("headless", True)),
         timeout_ms=timeout_ms,
     )
-    errors = [error] if error else []
-    status = "ok" if items else ("no_reels" if not error else classify_provider_error(error))
-    return _dedupe_items(items), {"anonyig": len(items)}, errors, {"anonyig": status}
+
+
+def extract_reel_items(
+    *, username: str, cfg: dict, timeout_ms: int
+) -> tuple[list[ReelMediaItem], dict[str, int], list[str], dict[str, str]]:
+    """Extract downloadable reels for one profile with multi-provider fallback.
+
+    Example: extract_reel_items(username="alice", cfg=cfg, timeout_ms=30000)
+    """
+    raw_providers = cfg.get("provider_preference")
+    ordered = [
+        p
+        for p in (raw_providers if isinstance(raw_providers, list) else [])
+        if p in {"storynavigation", "sssinstagram", "anonyig"}
+    ]
+    if not ordered:
+        ordered = ["storynavigation", "sssinstagram", "anonyig"]
+    counts: dict[str, int] = {}
+    statuses: dict[str, str] = {}
+    errors: list[str] = []
+    for provider in ordered:
+        items, error = _call_reels_provider(provider=provider, username=username, cfg=cfg, timeout_ms=timeout_ms)
+        counts[provider] = len(items)
+        statuses[provider] = "ok" if items else ("no_reels" if not error else classify_provider_error(error))
+        if error:
+            errors.append(error)
+        if items or not error:
+            return _dedupe_items(items), counts, errors, statuses
+    return [], counts, errors, statuses
 
 
 def process_reels_profile(

@@ -7,12 +7,23 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
-### Added
-- `status` snapshot and CLI output now include the `posts` block from the latest run report.
-- `status` snapshot and CLI output now include per-provider availability/error summary aggregated from recent `stories_run_*.json` reports.
+## [0.2.0] - 2026-12-22
 
-### Changed
-- `docs/ARCHITECTURE.md` updated to reflect multi-provider fallback, circuit breaker, parallel `posts` pipeline, config v2, and local curation UI.
+### Added
+- `reels` category MVP (`reels.py`, `reels_runtime.py`) with multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), `lookback_days` filtering, isolated state (`state/*_reels_seen.json`), and per-reel JSON metadata.
+- `highlights` category MVP (`highlights.py`, `highlights_runtime.py`) with multi-provider fallback (`storynavigation`, `sssinstagram`, `anonyig`), album-grouped storage, Windows NTFS-safe filenames, and `highlight_metadata.json`.
+- Local web control panel (`scripts/curar_midia.py`) expanded with **Diagnostics** (health, provider availability bars, recent errors) and **Profiles / Config v2** (add/remove profiles, Stories/Posts/Reels/Highlights toggles, backup to `config.json.bak`, atomic writes).
+- `monitor-instagram status` now shows `posts`, `reels`, and `highlights` summaries alongside per-provider availability percentages aggregated from recent run reports.
+- Reels caption loading in `CurationStore` (`read_caption`) using stem-first metadata resolution.
+- Shared batch/media helpers (`ensure_batch_free_space`, `has_complete_media_file`, `remove_incomplete_media_file`, `classify_provider_error`) extracted to `download.py`.
+
+### Fixed
+- Path traversal protection via `is_valid_instagram_username()` across `config_runtime.py`, `curation_server.py`, and `_sanitize_username()`.
+- Deterministic `(st_mtime, name)` tie-breaking when sorting `stories_run_*.json` reports in `status.py`.
+- Relative config paths (`output_dir`, `state_dir`, `log_dir`, `daily_dir`) resolved against `config_path.parent` in `status.py`.
+- Guarded `saveConfig()` in `curation_ui.html` against overwriting `config.json` before load completes.
+- Consolidated multi-category totals (`all_extracted`, `all_downloaded`, `all_skipped`, `all_failed`) in `main.py` final log and multi-category failure checks in `status.py` health indicator.
+- `docs/ARCHITECTURE.md` updated for multi-provider fallback, circuit breaker, `posts`/`reels`/`highlights`, config v2, and local control panel.
 
 ## [0.1.0] - 2026-12-21
 

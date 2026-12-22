@@ -79,3 +79,55 @@ def test_filter_anonyig_reel_items_enforces_lookback() -> None:
         [recent, old], {"lookback_days": 3, "download_unknown_date": False, "max_items_per_profile": 10}
     )
     assert [it["reel_id"] for it in filtered] == ["r_new"]
+
+
+def test_parse_storynavigation_and_sssinstagram_reels_live_shapes() -> None:
+    import base64
+    from monitor_instagram.extractors.sssinstagram import _parse_sssinstagram_reels
+    from monitor_instagram.extractors.storynavigation import _parse_storynavigation_reels
+
+    vid_url = "https://scontent.cdninstagram.com/o1/v/t2/f2/reel_live.mp4"
+    encoded = base64.b64encode(vid_url.encode("utf-8")).decode("utf-8")
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+
+    sn_payload = [
+        {"id": "111", "type": "image", "isVideo": False, "createdTime": "20 December 2026 10:00:00", "sidecarItems": []},
+        {
+            "id": "222",
+            "type": "video",
+            "isVideo": True,
+            "caption": "SN reel",
+            "createdTime": "21 December 2026 10:00:00",
+            "videoUrl": encoded,
+            "sidecarItems": [],
+        },
+        {"id": "333", "type": "video", "isVideo": True, "createdTime": "21 December 2026 10:00:00", "videoUrl": encoded, "sidecarItems": [{}]},
+    ]
+    sn_items, sn_err = _parse_storynavigation_reels(sn_payload, "nasa", {"lookback_days": 7, "max_items_per_profile": 10}, reference_now=now)
+    assert sn_err is None
+    assert [i["reel_id"] for i in sn_items] == ["222"]
+    assert sn_items[0]["provider"] == "storynavigation"
+    assert sn_items[0]["download_url"] == vid_url
+
+    sss_payload = {
+        "result": {
+            "items": [
+                {"id": "p1", "productType": "feed", "takenAt": now.timestamp(), "media": [{"type": "image", "url": "https://cdn.example.com/a.jpg"}]},
+                {
+                    "id": "r1",
+                    "productType": "clips",
+                    "shortcode": "CLIP1",
+                    "permalink": "https://www.instagram.com/reel/CLIP1/",
+                    "takenAt": now.timestamp(),
+                    "caption": "SSS clip",
+                    "owner": {"username": "nasa"},
+                    "media": [{"type": "video", "url": vid_url}],
+                },
+            ]
+        }
+    }
+    sss_items, sss_err = _parse_sssinstagram_reels(sss_payload, "nasa", {"lookback_days": 7, "max_items_per_profile": 10}, reference_now=now)
+    assert sss_err is None
+    assert [i["reel_id"] for i in sss_items] == ["r1"]
+    assert sss_items[0]["provider"] == "sssinstagram"
+    assert sss_items[0]["instagram_url"] == "https://www.instagram.com/reel/CLIP1/"

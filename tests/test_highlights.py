@@ -56,3 +56,60 @@ def test_parse_anonyig_highlights_payload_and_metadata() -> None:
     assert len(meta["items"]) == 2
     assert meta["items"][0]["status"] == "downloaded"
     assert meta["items"][1]["status"] == "failed"
+
+
+def test_parse_storynavigation_and_sssinstagram_highlights_live_shapes() -> None:
+    import base64
+    from monitor_instagram.extractors.sssinstagram import _parse_sssinstagram_highlights
+    from monitor_instagram.extractors.storynavigation import _parse_storynavigation_highlights
+
+    vid_url = "https://scontent.cdninstagram.com/o1/v/t2/f2/hl_live.mp4"
+    encoded = base64.b64encode(vid_url.encode("utf-8")).decode("utf-8")
+
+    sn_albums = [
+        {"id": "highlight:18418674406093901", "title": "Roman's POV", "image": "https://cdn.example.com/c.jpg", "username": "nasa"}
+    ]
+    sn_stories = {
+        "highlight:18418674406093901": [
+            {"type": "video", "createdTime": "2026-12-07 20:37:08", "videoUrl": encoded}
+        ]
+    }
+    sn_items = _parse_storynavigation_highlights(sn_albums, sn_stories, "nasa", max_albums=1, max_items=5)
+    assert len(sn_items) == 1
+    assert sn_items[0]["provider"] == "storynavigation"
+    assert sn_items[0]["highlight_id"] == "highlight:18418674406093901"
+    assert sn_items[0]["item_id"]  # deterministic hash when provider omits id
+    # Verify stability across calls
+    assert sn_items[0]["item_id"] == _parse_storynavigation_highlights(sn_albums, sn_stories, "nasa")[0]["item_id"]
+
+    sss_albums = {
+        "result": {
+            "items": [
+                {
+                    "id": "highlight:18418674406093901",
+                    "title": "Roman's POV",
+                    "coverImageUrl": "https://cdn.example.com/c.jpg",
+                    "owner": {"username": "nasa"},
+                }
+            ]
+        }
+    }
+    sss_stories = {
+        "highlight:18418674406093901": {
+            "result": {
+                "items": [
+                    {
+                        "id": "4047132656930883177",
+                        "type": "video",
+                        "url": vid_url,
+                        "takenAt": 1796675828,
+                    }
+                ]
+            }
+        }
+    }
+    sss_items = _parse_sssinstagram_highlights(sss_albums, sss_stories, "nasa", max_albums=1, max_items=5)
+    assert len(sss_items) == 1
+    assert sss_items[0]["provider"] == "sssinstagram"
+    assert sss_items[0]["item_id"] == "4047132656930883177"
+    assert sss_items[0]["media_type"] == "video"

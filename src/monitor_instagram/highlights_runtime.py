@@ -13,6 +13,8 @@ from .download import (
 )
 from .extractors.anonyig import extract_items_anonyig_highlights_playwright_diagnostic
 from .extractors.common import _dedupe_items, _sanitize_username, build_dedupe_key
+from .extractors.sssinstagram import extract_items_sssinstagram_highlights_playwright
+from .extractors.storynavigation import extract_items_storynavigation_highlights_api
 from .highlights import (
     HIGHLIGHTS_CATEGORY,
     HighlightMediaItem,
@@ -26,19 +28,56 @@ from .state_store import load_seen_keys, save_seen_keys
 DownloadCallable = Callable[[str, str, str, int, int], bool]
 
 
-def extract_highlight_items(
-    *, username: str, cfg: dict, timeout_ms: int
-) -> tuple[list[HighlightMediaItem], dict[str, int], list[str], dict[str, str]]:
-    """Extract downloadable highlight items for one profile via AnonyIG."""
-    items, error = extract_items_anonyig_highlights_playwright_diagnostic(
+def _call_highlights_provider(
+    *, provider: str, username: str, cfg: dict, timeout_ms: int
+) -> tuple[list[HighlightMediaItem], str | None]:
+    if provider == "storynavigation":
+        timeouts = cfg.get("timeouts") if isinstance(cfg.get("timeouts"), dict) else {}
+        return extract_items_storynavigation_highlights_api(
+            username=username,
+            highlights_config=cfg["highlights"],
+            timeout_s=max(5, int(timeout_ms / 1000)),
+            retries=max(1, int(timeouts.get("extract_retries", 2))),
+        )
+    if provider == "sssinstagram":
+        return extract_items_sssinstagram_highlights_playwright(
+            username=username,
+            highlights_config=cfg["highlights"],
+            headless=bool(cfg.get("headless", True)),
+            timeout_ms=timeout_ms,
+        )
+    return extract_items_anonyig_highlights_playwright_diagnostic(
         username=username,
         highlights_config=cfg["highlights"],
         headless=bool(cfg.get("headless", True)),
         timeout_ms=timeout_ms,
     )
-    errors = [error] if error else []
-    status = "ok" if items else ("no_highlights" if not error else classify_provider_error(error))
-    return _dedupe_items(items), {"anonyig": len(items)}, errors, {"anonyig": status}
+
+
+def extract_highlight_items(
+    *, username: str, cfg: dict, timeout_ms: int
+) -> tuple[list[HighlightMediaItem], dict[str, int], list[str], dict[str, str]]:
+    """Extract downloadable highlight items for one profile with multi-provider fallback."""
+    raw_providers = cfg.get("provider_preference")
+    ordered = [
+        p
+        for p in (raw_providers if isinstance(raw_providers, list) else [])
+        if p in {"storynavigation", "sssinstagram", "anonyig"}
+    ]
+    if not ordered:
+        ordered = ["storynavigation", "sssinstagram", "anonyig"]
+    counts: dict[str, int] = {}
+    statuses: dict[str, str] = {}
+    errors: list[str] = []
+    for provider in ordered:
+        items, error = _call_highlights_provider(provider=provider, username=username, cfg=cfg, timeout_ms=timeout_ms)
+        counts[provider] = len(items)
+        statuses[provider] = "ok" if items else ("no_highlights" if not error else classify_provider_error(error))
+        if error:
+            errors.append(error)
+        if items or not error:
+            return _dedupe_items(items), counts, errors, statuses
+    return [], counts, errors, statuses
 
 
 def process_highlights_profile(
