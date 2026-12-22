@@ -62,6 +62,14 @@ def _is_likely_media_url(url: str) -> bool:
     return False
 
 
+_VALID_USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+
+
+def is_valid_instagram_username(username: str) -> bool:
+    """Return True when username matches Instagram handle rules without path traversal."""
+    return bool(_VALID_USERNAME_RE.match(username)) and username not in {".", ".."} and ".." not in username
+
+
 def _sanitize_username(raw: str) -> str:
     value = str(raw or "").strip().replace(" ", "")
     value = value.lstrip("@")
@@ -70,7 +78,8 @@ def _sanitize_username(raw: str) -> str:
         parts = [part for part in parsed.path.split("/") if part]
         if parts:
             value = parts[-1]
-    return value.strip("/")
+    cleaned = value.strip("/")
+    return cleaned if is_valid_instagram_username(cleaned) else ""
 
 
 def _extract_csrf_token(html: str) -> Optional[str]:

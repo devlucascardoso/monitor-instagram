@@ -96,36 +96,66 @@
       transition: opacity 0.16s ease, transform 0.16s ease;
     }
     .toast.show { opacity: 1; transform: translateY(0); }
+    .panel-view {
+      flex: 1; overflow-y: auto; padding: 20px 24px; display: none; flex-direction: column; gap: 16px;
+    }
+    .panel-view.active { display: flex; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 16px; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 20px; font-weight: 600; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .bar-bg { background: var(--panel-2); border-radius: 999px; height: 8px; overflow: hidden; min-width: 100px; }
+    .bar-fill { background: var(--ok); height: 100%; }
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.bad { background: var(--bad); }
+    input[type="text"], input[type="number"] {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font: inherit;
+    }
+    .err-box { font-family: ui-monospace, monospace; font-size: 12px; color: #fca5a5; white-space: pre-wrap; }
+    .view-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    .library-only {}
   </style>
 </head>
 <body>
   <aside>
     <div class="topbar">
-      <div class="row" id="bucket-tabs">
+      <div class="row view-tabs" id="view-tabs">
+        <button data-view="library" class="active small">Biblioteca</button>
+        <button data-view="diagnostics" class="small">Diagnóstico</button>
+        <button data-view="config" class="small">Perfis</button>
+      </div>
+      <div class="row library-only" id="bucket-tabs">
         <button data-bucket="pending" class="active">Pendentes</button>
         <button data-bucket="approved">Aprovados</button>
         <button data-bucket="discarded">Descartados</button>
       </div>
-      <div class="row" id="cat-tabs">
+      <div class="row library-only" id="cat-tabs">
         <button data-cat="all" class="active">Todos</button>
         <button data-cat="stories">Stories</button>
         <button data-cat="posts">Posts</button>
       </div>
-      <div class="row between">
+      <div class="row between library-only">
         <div class="bucket-size" id="bucket-size">Carregando...</div>
         <button id="btn-refresh" class="small" title="Reler pastas do disco">Atualizar</button>
       </div>
-      <button id="btn-empty-discarded" class="btn-empty" style="display:none">Esvaziar descartados</button>
+      <button id="btn-empty-discarded" class="btn-empty library-only" style="display:none">Esvaziar descartados</button>
     </div>
-    <div class="profiles" id="profiles"></div>
-    <div class="items" id="items"></div>
+    <div class="profiles library-only" id="profiles"></div>
+    <div class="items library-only" id="items"></div>
   </aside>
   <div class="splitter-v" id="splitter-v" title="Arraste para redimensionar a barra lateral"></div>
   <main>
     <div class="stage" id="stage"><div class="empty">Selecione um perfil para começar.</div></div>
     <div class="splitter-h" id="splitter-h" style="display:none" title="Arraste para redimensionar a legenda"></div>
     <div class="caption-box" id="caption" style="display:none"></div>
-    <div class="controls">
+    <div class="controls" id="library-controls">
       <div class="meta" id="meta">Nenhum item selecionado</div>
       <div class="row">
         <div class="video-prefs" id="video-prefs" title="Preferências salvas para os próximos vídeos">
@@ -147,12 +177,53 @@
         <button id="btn-undo" class="btn-undo">Desfazer <span class="kbd">Z</span></button>
       </div>
     </div>
+    <section class="panel-view" id="view-diagnostics">
+      <div class="row between">
+        <h2 style="margin:0">Diagnóstico Operacional</h2>
+        <button id="btn-refresh-diag" class="small">Atualizar diagnóstico</button>
+      </div>
+      <div id="diag-content" class="empty">Carregando diagnóstico...</div>
+    </section>
+    <section class="panel-view" id="view-config">
+      <div class="row between">
+        <h2 style="margin:0">Perfis &amp; Config v2</h2>
+        <div class="row">
+          <button id="btn-reload-cfg" class="small">Recarregar</button>
+          <button id="btn-save-cfg" class="btn-ok">Salvar config.json</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Adicionar Perfil</h2>
+        <div class="row">
+          <input type="text" id="cfg-new-username" placeholder="@usuario" />
+          <label><input type="checkbox" id="cfg-new-stories" checked /> Stories</label>
+          <label><input type="checkbox" id="cfg-new-posts" /> Posts</label>
+          <button id="btn-add-profile">Adicionar</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Perfis Monitorados</h2>
+        <table>
+          <thead><tr><th>Username</th><th>Stories</th><th>Posts</th><th></th></tr></thead>
+          <tbody id="cfg-profiles-body"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Limites de Posts</h2>
+        <div class="row">
+          <label>Janela (dias): <input type="number" id="cfg-posts-lookback" min="1" max="30" style="width:72px" /></label>
+          <label>Máx. páginas: <input type="number" id="cfg-posts-pages" min="1" max="5" style="width:72px" /></label>
+          <label>Máx. itens/perfil: <input type="number" id="cfg-posts-items" min="1" max="100" style="width:72px" /></label>
+        </div>
+      </div>
+    </section>
   </main>
   <div class="toast" id="toast"></div>
   <script>
     const PAGE_SIZE = 150;
     const savedVol = Number(localStorage.getItem("curacao_video_volume"));
     const state = {
+      view: "library", cfgData: null,
       bucket: "pending", category: "all", profile: "", profiles: [], items: [],
       bucketBytes: 0, idx: 0, visibleLimit: PAGE_SIZE, currentCaption: "",
       captionHidden: localStorage.getItem("curacao_caption_hidden") === "1",
@@ -491,7 +562,157 @@
     $("btn-empty-discarded").onclick = emptyDiscarded;
     $("btn-toggle-caption").onclick = toggleCaption;
 
+    function switchView(view) {
+      state.view = view;
+      document.querySelectorAll("#view-tabs button").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
+      const isLib = view === "library";
+      document.querySelectorAll(".library-only").forEach((el) => { el.style.display = isLib ? "" : "none"; });
+      $("stage").style.display = isLib ? "flex" : "none";
+      $("library-controls").style.display = isLib ? "flex" : "none";
+      if (!isLib) {
+        $("caption").style.display = "none";
+        $("splitter-h").style.display = "none";
+      } else {
+        applyCaptionVisibility();
+      }
+      $("view-diagnostics").classList.toggle("active", view === "diagnostics");
+      $("view-config").classList.toggle("active", view === "config");
+      if (view === "diagnostics") loadDiagnostics();
+      if (view === "config") loadConfig();
+    }
+
+    async function loadDiagnostics() {
+      const box = $("diag-content");
+      const res = await fetch("/api/diagnostics");
+      const data = await res.json();
+      if (!res.ok) {
+        box.innerHTML = `<div class="card err-box">${esc(data.error || "Erro ao carregar diagnóstico")}</div>`;
+        return;
+      }
+      const latest = data.latest_run || {};
+      const posts = latest.posts;
+      const providers = data.provider_availability || {};
+      const errors = data.recent_errors || [];
+      const provRows = Object.entries(providers).map(([name, st]) => {
+        const pct = Number(st.availability_pct || 0);
+        const cls = pct >= 80 ? "" : pct >= 50 ? "warn" : "bad";
+        return `<tr>
+          <td><strong>${esc(name)}</strong></td>
+          <td><div class="bar-bg"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div></td>
+          <td>${pct.toFixed(1)}%</td>
+          <td>ok=${st.ok} · empty=${st.empty} · err=${st.errors}</td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="4" class="empty">Sem dados de execução ainda.</td></tr>`;
+      const errHtml = errors.length
+        ? errors.map((e) => `<div class="err-box">[${esc(e.category)}] @${esc(e.username)}: ${esc(e.error)}</div>`).join("")
+        : `<div class="stat-label">Nenhum erro registrado no último relatório.</div>`;
+      box.className = "";
+      box.innerHTML = `
+        <div class="grid-cards">
+          <div class="card"><div class="stat-label">Perfis</div><div class="stat-val">${data.profiles_count || 0}</div></div>
+          <div class="card"><div class="stat-label">Stories (último run)</div><div class="stat-val">${latest.downloaded || 0} novos / ${latest.failed_downloads || 0} falhas</div></div>
+          <div class="card"><div class="stat-label">Posts (último run)</div><div class="stat-val">${posts ? `${posts.downloaded_posts} posts / ${posts.downloaded_media} mídias` : "—"}</div></div>
+          <div class="card"><div class="stat-label">Armazenamento</div><div class="stat-val">${esc(data.storage?.downloads_human || "0 B")}</div></div>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <h2>Disponibilidade dos Providers</h2>
+          <table><thead><tr><th>Provider</th><th>Saúde</th><th>%</th><th>Detalhes</th></tr></thead><tbody>${provRows}</tbody></table>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <h2>Erros Recentes</h2>
+          ${errHtml}
+        </div>`;
+    }
+
+    async function loadConfig() {
+      const res = await fetch("/api/config");
+      const data = await res.json();
+      if (!res.ok) { showToast(data.error || "Erro ao ler config"); return; }
+      state.cfgData = data.config || { version: 2, profiles: [], posts: {} };
+      renderConfigForm();
+    }
+
+    function renderConfigForm() {
+      const cfg = state.cfgData || { version: 2, profiles: [], posts: {} };
+      const posts = cfg.posts || {};
+      $("cfg-posts-lookback").value = posts.lookback_days ?? 3;
+      $("cfg-posts-pages").value = posts.max_pages ?? 1;
+      $("cfg-posts-items").value = posts.max_items_per_profile ?? 30;
+      const body = $("cfg-profiles-body");
+      const list = Array.isArray(cfg.profiles) ? cfg.profiles : [];
+      body.innerHTML = list.map((p, idx) => `
+        <tr data-idx="${idx}">
+          <td>@${esc(p.username)}</td>
+          <td><input type="checkbox" class="cfg-chk-stories" ${p.stories ? "checked" : ""} /></td>
+          <td><input type="checkbox" class="cfg-chk-posts" ${p.posts ? "checked" : ""} /></td>
+          <td><button class="small btn-bad cfg-remove">Remover</button></td>
+        </tr>`).join("") || `<tr><td colspan="4" class="empty">Nenhum perfil configurado.</td></tr>`;
+    }
+
+    async function saveConfig() {
+      if (!state.cfgData) {
+        showToast("Configuração não carregada");
+        return;
+      }
+      const cfg = state.cfgData;
+      cfg.posts = {
+        ...(cfg.posts || {}),
+        lookback_days: Number($("cfg-posts-lookback").value),
+        max_pages: Number($("cfg-posts-pages").value),
+        max_items_per_profile: Number($("cfg-posts-items").value),
+      };
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cfg),
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(`Erro: ${data.error || "config inválida"}`); return; }
+      showToast(`config.json salvo (${data.profiles_count} perfis)`);
+    }
+
+    $("view-tabs").addEventListener("click", (e) => {
+      const v = e.target.closest("button")?.dataset.view;
+      if (v) switchView(v);
+    });
+    $("btn-refresh-diag").onclick = loadDiagnostics;
+    $("btn-reload-cfg").onclick = loadConfig;
+    $("btn-save-cfg").onclick = saveConfig;
+    $("btn-add-profile").onclick = () => {
+      const raw = $("cfg-new-username").value.trim().replace(/^@+/, "");
+      if (!raw) return;
+      state.cfgData = state.cfgData || { version: 2, profiles: [], posts: {} };
+      state.cfgData.profiles = state.cfgData.profiles || [];
+      if (state.cfgData.profiles.some((p) => p.username.toLowerCase() === raw.toLowerCase())) {
+        showToast("Perfil já existe na lista");
+        return;
+      }
+      state.cfgData.profiles.push({
+        username: raw,
+        stories: $("cfg-new-stories").checked,
+        posts: $("cfg-new-posts").checked,
+      });
+      $("cfg-new-username").value = "";
+      renderConfigForm();
+    };
+    $("cfg-profiles-body").addEventListener("change", (e) => {
+      const row = e.target.closest("tr");
+      if (!row || !state.cfgData) return;
+      const idx = Number(row.dataset.idx);
+      const item = state.cfgData.profiles[idx];
+      if (!item) return;
+      if (e.target.classList.contains("cfg-chk-stories")) item.stories = e.target.checked;
+      if (e.target.classList.contains("cfg-chk-posts")) item.posts = e.target.checked;
+    });
+    $("cfg-profiles-body").addEventListener("click", (e) => {
+      if (!e.target.classList.contains("cfg-remove") || !state.cfgData) return;
+      const idx = Number(e.target.closest("tr")?.dataset.idx);
+      state.cfgData.profiles.splice(idx, 1);
+      renderConfigForm();
+    });
+
     document.addEventListener("keydown", (e) => {
+      if (state.view !== "library") return;
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       const k = e.key.toLowerCase();
       if (k === "a") moveCurrent("approved");

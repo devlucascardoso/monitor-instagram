@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
+import shutil
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .config_runtime import normalize_posts_config
+from .config_v2 import is_config_v2, migrate_config_v1_to_v2, normalize_config_v2_to_runtime
 from .curation_store import CurationStore
+from .extractors.common import is_valid_instagram_username
+from .status import _build_provider_availability, _latest_run_report, build_status_snapshot
 
 UI_HTML_PATH = Path(__file__).with_name("curation_ui.html")
 RevealCallable = Callable[[str, str], Path]
@@ -24,8 +30,10 @@ class CurationHttpServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         store: CurationStore,
         reveal_fn: RevealCallable | None = None,
+        base_dir: Path | None = None,
     ) -> None:
         self.store = store
+        self.base_dir = Path(base_dir).resolve() if base_dir is not None else store.base_dir
         self.reveal_fn = reveal_fn or store.reveal_in_explorer
         super().__init__(server_address, CurationRouteResponder)
 
@@ -48,6 +56,12 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/caption":
             self._handle_caption(parsed.query)
+            return
+        if parsed.path == "/api/diagnostics":
+            self._handle_diagnostics()
+            return
+        if parsed.path == "/api/config":
+            self._handle_get_config()
             return
         if parsed.path.startswith("/media/"):
             self._handle_media(parsed.path)
@@ -79,6 +93,9 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/reveal":
             self._handle_reveal()
+            return
+        if parsed.path == "/api/config":
+            self._handle_save_config()
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -188,8 +205,74 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             return
         self._send_json({"revealed": str(target)})
 
+    def _handle_diagnostics(self) -> None:
+        config_path = self.server.base_dir / "config.json"
+        if config_path.is_file():
+            try:
+                snapshot = build_status_snapshot(config_path=str(config_path))
+                log_dir = Path(snapshot["paths"]["log_dir"])
+                _, latest_report = _latest_run_report(log_dir)
+                snapshot["recent_errors"] = _collect_recent_errors(latest_report)
+                snapshot["config_exists"] = True
+                self._send_json(snapshot)
+                return
+            except Exception as exc:
+                self._send_json({"error": f"failed to load diagnostics: {exc}", "config_exists": True}, HTTPStatus.BAD_REQUEST)
+                return
+        log_dir = self.server.base_dir / "runs" / "logs"
+        _, latest_report = _latest_run_report(log_dir)
+        self._send_json(
+            {
+                "config_exists": False,
+                "profiles_count": 0,
+                "latest_run": {"run_id": "", "extracted": 0, "downloaded": 0, "failed_downloads": 0, "posts": None},
+                "storage": {"downloads_bytes": 0, "downloads_human": "0 B"},
+                "weekly_trend": {"window_days": 7, "days_with_data": 0, "runs_total": 0, "downloaded_total": 0, "failed_downloads_total": 0},
+                "provider_availability": _build_provider_availability(log_dir),
+                "recent_errors": _collect_recent_errors(latest_report),
+            }
+        )
+
+    def _handle_get_config(self) -> None:
+        config_path = self.server.base_dir / "config.json"
+        if not config_path.is_file():
+            self._send_json({"exists": False, "config": _empty_v2_config()})
+            return
+        try:
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("config.json must be a JSON object")
+            cfg_v2 = raw if is_config_v2(raw) else migrate_config_v1_to_v2(raw)
+        except Exception as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self._send_json({"exists": True, "config": cfg_v2})
+
+    def _handle_save_config(self) -> None:
+        tmp_path = self.server.base_dir / "config.json.tmp"
+        try:
+            payload = self._read_json()
+            validated = _validate_v2_config_payload(payload)
+            config_path = self.server.base_dir / "config.json"
+            if config_path.is_file():
+                shutil.copy2(config_path, self.server.base_dir / "config.json.bak")
+            tmp_path.write_text(json.dumps(validated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp_path, config_path)
+        except (ValueError, KeyError, json.JSONDecodeError, OSError) as exc:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        self._send_json({"saved": True, "profiles_count": len(validated["profiles"])})
+
     def _read_json(self) -> dict[str, object]:
-        length = int(self.headers.get("Content-Length", "0"))
+        raw_len = self.headers.get("Content-Length", "0").strip()
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError(f"Content-Length invalido: {raw_len!r}. Esperado inteiro >= 0") from exc
+        if length < 0:
+            raise ValueError(f"Content-Length invalido: {length!r}. Esperado inteiro >= 0")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         parsed = json.loads(raw.decode("utf-8"))
         return parsed if isinstance(parsed, dict) else {}
@@ -206,6 +289,70 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def _empty_v2_config() -> dict[str, object]:
+    return {
+        "version": 2,
+        "app": {"download_dir": "./downloads", "state_dir": "./state", "log_dir": "./runs/logs", "language": "pt-BR"},
+        "profiles": [],
+        "posts": {"lookback_days": 3, "max_pages": 1, "max_items_per_profile": 30, "download_unknown_date": False},
+    }
+
+
+def _collect_recent_errors(report: dict[str, object] | None, limit: int = 12) -> list[dict[str, str]]:
+    if not report:
+        return []
+    errors: list[dict[str, str]] = []
+    for category, block in [("stories", report), ("posts", report.get("posts"))]:
+        if not isinstance(block, dict):
+            continue
+        profiles = block.get("profiles")
+        if not isinstance(profiles, list):
+            continue
+        for profile in profiles:
+            if not isinstance(profile, dict):
+                continue
+            username = str(profile.get("username", ""))
+            for err in profile.get("extractor_errors", []) if isinstance(profile.get("extractor_errors"), list) else []:
+                errors.append({"category": category, "username": username, "error": str(err)})
+                if len(errors) >= limit:
+                    return errors
+    return errors
+
+
+def _validate_v2_config_payload(payload: dict[str, object]) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise ValueError("config payload must be a JSON object")
+    raw_profiles = payload.get("profiles")
+    if not isinstance(raw_profiles, list):
+        raise ValueError("profiles must be a list")
+    cleaned_profiles: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for entry in raw_profiles:
+        if not isinstance(entry, dict):
+            raise ValueError(f"profile entry invalid: {entry!r}. Expected object")
+        username = str(entry.get("username", "")).strip().lstrip("@")
+        if not is_valid_instagram_username(username):
+            raise ValueError(
+                f"profile username invalid: {username!r}. Expected Instagram handle (A-Z, a-z, 0-9, '.', '_', 1-30 chars)"
+            )
+        if username.lower() in seen:
+            continue
+        seen.add(username.lower())
+        cleaned_profiles.append(
+            {
+                "username": username,
+                "stories": bool(entry.get("stories", True)),
+                "posts": bool(entry.get("posts", False)),
+            }
+        )
+    candidate = dict(payload)
+    candidate["version"] = 2
+    candidate["profiles"] = cleaned_profiles
+    runtime = normalize_config_v2_to_runtime(candidate)
+    runtime["posts"] = normalize_posts_config(runtime.get("posts"))
+    return candidate
+
+
 def create_curation_server(
     base_dir: Path,
     host: str = "127.0.0.1",
@@ -213,4 +360,4 @@ def create_curation_server(
     reveal_fn: RevealCallable | None = None,
 ) -> CurationHttpServer:
     """Cria o servidor HTTP local de curadoria apontando para base_dir."""
-    return CurationHttpServer((host, port), CurationStore(base_dir), reveal_fn=reveal_fn)
+    return CurationHttpServer((host, port), CurationStore(base_dir), reveal_fn=reveal_fn, base_dir=base_dir)

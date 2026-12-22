@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Iterable, List, Set
 
 from .config_v2 import is_config_v2, normalize_config_v2_to_runtime
+from .extractors.common import is_valid_instagram_username
 
 ALLOWED_CATEGORIES = {"posts", "stories", "highlights", "reels"}
 MISSION_CATEGORY = "stories"
@@ -69,6 +70,10 @@ def normalize_profile_list(value: object, *, key: str) -> List[str]:
         if not isinstance(item, str) or not item.strip():
             raise ValueError(f"{key} invalido: {value!r}. Esperado lista de strings nao vazias")
         username = item.strip()
+        if not is_valid_instagram_username(username):
+            raise ValueError(
+                f"{key} username invalido: {username!r}. Esperado handle valido (A-Z, a-z, 0-9, '.', '_', 1-30 chars)"
+            )
         if username not in out:
             out.append(username)
     return out
