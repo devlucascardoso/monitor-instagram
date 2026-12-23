@@ -6,12 +6,13 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 from .config_runtime import normalize_highlights_config, normalize_posts_config, normalize_reels_config
-from .config_v2 import is_config_v2, normalize_config_v2_to_runtime
+from .config_v2 import is_config_v2, migrate_config_v1_to_v2, normalize_config_v2_to_runtime
 from .extractors.common import is_valid_instagram_username
 
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -35,7 +36,7 @@ class RunProgressLogHandler(logging.Handler):
 
 def build_cron_lines(mode: str, interval: int, times: list[str], base_dir: Path) -> str:
     """Build POSIX cron schedule lines, emitting one line per time when minutes differ."""
-    cmd = f"cd {base_dir} && .venv/bin/python -m monitor_instagram run --config config.json"
+    cmd = f"cd {shlex.quote(str(base_dir))} && .venv/bin/python -m monitor_instagram run --config config.json"
     if mode == "hourly":
         return f"0 */{interval} * * * {cmd}"
     parsed = [(int(t.split(":")[0]), int(t.split(":")[1])) for t in times]
@@ -152,17 +153,12 @@ def build_single_profile_config(config_path: Path, profile: str) -> dict[str, ob
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("config.json must be a JSON object")
-    cfg = dict(raw)
+    cfg = dict(raw) if is_config_v2(raw) else migrate_config_v1_to_v2(raw)
     raw_profiles = cfg.get("profiles", [])
-    if is_config_v2(cfg):
-        matched = [
-            p for p in raw_profiles if isinstance(p, dict) and str(p.get("username", "")).strip().lower() == profile.lower()
-        ]
-        cfg["profiles"] = matched or [{"username": profile, "stories": True, "posts": False, "reels": False, "highlights": False}]
-    else:
-        cfg["profiles"] = [profile]
-        if isinstance(cfg.get("category_profiles"), dict):
-            cfg["category_profiles"] = {}
+    matched = [
+        p for p in raw_profiles if isinstance(p, dict) and str(p.get("username", "")).strip().lower() == profile.lower()
+    ]
+    cfg["profiles"] = matched or [{"username": profile, "stories": True, "posts": False, "reels": False, "highlights": False}]
     return cfg
 
 

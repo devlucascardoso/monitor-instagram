@@ -122,7 +122,14 @@ class CurationHttpServer(ThreadingHTTPServer):
             except Exception as exc:
                 error = str(exc)
             finally:
-                RUNTIME_LOGGER.removeHandler(handler)
+                for active_handler in list(RUNTIME_LOGGER.handlers):
+                    if active_handler is handler or not getattr(active_handler, "preserve_across_runs", False):
+                        RUNTIME_LOGGER.removeHandler(active_handler)
+                        if active_handler is not handler:
+                            try:
+                                active_handler.close()
+                            except Exception:
+                                pass
                 RUNTIME_LOGGER.setLevel(prev_level)
                 if cleanup_path and cleanup_path.exists():
                     cleanup_path.unlink(missing_ok=True)

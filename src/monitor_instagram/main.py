@@ -160,7 +160,7 @@ def _profiles_for_category(cfg: dict, category: str) -> List[str]:
         profiles = category_profiles.get(category)
         if isinstance(profiles, str) and profiles.strip().lower() == "all":
             return list(cfg.get("profiles", []))
-        if isinstance(profiles, list) and profiles:
+        if isinstance(profiles, list):
             return [str(profile).strip() for profile in profiles if str(profile).strip()]
     return list(cfg.get("profiles", []))
 

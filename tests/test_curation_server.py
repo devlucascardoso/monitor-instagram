@@ -566,3 +566,57 @@ def test_regressao_configure_logging_feed_reels_e_cron_minutos(tmp_path: Path) -
     assert len(lines) == 2
     assert lines[0].startswith("30 9 * * *")
     assert lines[1].startswith("0 21 * * *")
+
+
+def test_review_fixes_v031_round2(tmp_path: Path) -> None:
+    from monitor_instagram.config_runtime import load_config
+    from monitor_instagram.config_v2 import migrate_config_v1_to_v2, normalize_config_v2_to_runtime
+    from monitor_instagram.curation_jobs import build_cron_lines, build_single_profile_config
+    from monitor_instagram.main import _profiles_for_category
+
+    # #1: migração v1 -> v2 preserva usernames que só existem em category_profiles
+    v1_readme = {
+        "profiles": ["fallback_profile"],
+        "categories": ["stories", "posts"],
+        "category_profiles": {"stories": ["cristiano", "leomessi"], "posts": "all"},
+        "posts": {"enabled": True},
+    }
+    migrated = migrate_config_v1_to_v2(v1_readme)
+    assert [p["username"] for p in migrated["profiles"]] == ["fallback_profile", "cristiano", "leomessi"]
+
+    # #2: desmarcar todas as categorias pausa o perfil (sem fallback para cfg["profiles"])
+    paused_v2 = {
+        "version": 2,
+        "profiles": [{"username": "bob", "stories": False, "posts": False, "reels": False, "highlights": False}],
+    }
+    paused_runtime = normalize_config_v2_to_runtime(paused_v2)
+    assert paused_runtime["category_profiles"]["stories"] == []
+    assert _profiles_for_category(paused_runtime, "stories") == []
+
+    # #3: build_single_profile_config em v1 não vaza posts para quem só monitora stories
+    v1_cfg = tmp_path / "v1.json"
+    v1_cfg.write_text(
+        json.dumps(
+            {
+                "profiles": ["alice", "bob"],
+                "categories": ["stories", "posts"],
+                "category_profiles": {"stories": ["alice"], "posts": ["bob"]},
+                "posts": {"enabled": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+    single_alice = build_single_profile_config(v1_cfg, "alice")
+    alice_runtime = normalize_config_v2_to_runtime(single_alice)
+    assert _profiles_for_category(alice_runtime, "stories") == ["alice"]
+    assert _profiles_for_category(alice_runtime, "posts") == []
+
+    # #4: load_config resolve output_dir/state_dir/log_dir relativos contra config_path.parent
+    loaded = load_config(v1_cfg)
+    assert Path(loaded["output_dir"]) == (tmp_path / "downloads").resolve()
+    assert Path(loaded["state_dir"]) == (tmp_path / "state").resolve()
+    assert Path(loaded["log_dir"]) == (tmp_path / "runs" / "logs").resolve()
+
+    # #7: cron coloca aspas em diretórios com espaço
+    cron_spaced = build_cron_lines("hourly", 2, ["10:00"], Path("/home/user/Meus Projetos"))
+    assert "'/home/user/Meus Projetos'" in cron_spaced or '"\\home\\user\\Meus Projetos"' in cron_spaced or "'\\home\\user\\Meus Projetos'" in cron_spaced

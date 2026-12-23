@@ -57,7 +57,8 @@ def normalize_config_v2_to_runtime(raw: dict[str, object]) -> dict[str, object]:
 def _migrate_profiles(raw: dict[str, object]) -> list[dict[str, object]]:
     profiles = raw.get("profiles", [])
     if not isinstance(profiles, list):
-        return []
+        profiles = []
+    ordered_usernames = _collect_v1_usernames(raw, profiles)
     stories = _profiles_for_category(raw, "stories", profiles)
     posts = _profiles_for_category(raw, "posts", profiles)
     reels = _profiles_for_category(raw, "reels", profiles)
@@ -70,9 +71,29 @@ def _migrate_profiles(raw: dict[str, object]) -> list[dict[str, object]]:
             "reels": username in reels,
             "highlights": username in highlights,
         }
-        for username in profiles
-        if isinstance(username, str) and username.strip()
+        for username in ordered_usernames
     ]
+
+
+def _collect_v1_usernames(raw: dict[str, object], profiles: list[object]) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    sources: list[object] = list(profiles)
+    category_profiles = raw.get("category_profiles")
+    if isinstance(category_profiles, dict):
+        for value in category_profiles.values():
+            if _is_all_profile_selection(value) or not isinstance(value, list):
+                continue
+            sources.extend(value)
+    for item in sources:
+        if not isinstance(item, str):
+            continue
+        username = item.strip()
+        if not username or username.lower() in seen:
+            continue
+        seen.add(username.lower())
+        ordered.append(username)
+    return ordered
 
 
 def _profiles_for_category(raw: dict[str, object], category: str, fallback: list[object]) -> set[str]:
@@ -160,9 +181,7 @@ def _enabled_categories_from_profiles(profiles: list[dict[str, object]]) -> list
 def _category_profiles_from_v2(profiles: list[dict[str, object]]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for cat in ("stories", "posts", "reels", "highlights"):
-        selected = [str(item["username"]) for item in profiles if bool(item.get(cat))]
-        if selected:
-            out[cat] = selected
+        out[cat] = [str(item["username"]) for item in profiles if bool(item.get(cat))]
     return out
 
 

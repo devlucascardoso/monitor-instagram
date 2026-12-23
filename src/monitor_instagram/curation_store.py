@@ -200,8 +200,9 @@ class CurationStore:
         if not meta_names:
             return ""
         cache_key = (profile, meta_names[0])
-        if cache_key in self._caption_cache:
-            return self._caption_cache[cache_key]
+        with self._lock:
+            if cache_key in self._caption_cache:
+                return self._caption_cache[cache_key]
         caption = ""
         for meta_name in meta_names:
             for meta_path in self._candidate_metadata_paths(media_path.parent, profile, category, meta_name):
@@ -210,7 +211,8 @@ class CurationStore:
                     break
             if caption:
                 break
-        self._caption_cache[cache_key] = caption
+        with self._lock:
+            self._caption_cache[cache_key] = caption
         return caption
 
     def _metadata_filenames_for_media(self, category: str, media_path: Path) -> list[str]:

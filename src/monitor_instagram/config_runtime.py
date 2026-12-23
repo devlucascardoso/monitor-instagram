@@ -316,6 +316,13 @@ def load_config(path: str | os.PathLike = "config.json") -> dict:
     if not isinstance(cfg.get("alerts"), dict):
         raise ValueError("alerts deve ser um objeto (dict) no config.json")
 
+    config_dir = config_path.resolve().parent
+    for key in ("output_dir", "state_dir", "log_dir"):
+        raw_dir = cfg.get(key)
+        if isinstance(raw_dir, str) and raw_dir.strip():
+            dir_path = Path(raw_dir)
+            cfg[key] = str(dir_path.resolve() if dir_path.is_absolute() else (config_dir / dir_path).resolve())
+
     return cfg
 
 

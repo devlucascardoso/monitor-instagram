@@ -60,7 +60,7 @@ class TestLoadConfigDeepMerge:
         cfg = _write_config(tmp_path, {"profiles": ["user1"], "categories": ["stories"]})
         result = load_config(cfg)
 
-        assert result["output_dir"] == "./downloads"
+        assert Path(result["output_dir"]) == (tmp_path / "downloads").resolve()
         assert result["timeouts"]["download_retries"] == 4
         assert result["operational"]["lock_file"] == ".stories_downloader.lock"
         assert result["observability"]["daily_summary"]["enabled"] is True
@@ -143,7 +143,7 @@ class TestLoadConfigDeepMerge:
         })
         result = load_config(cfg)
 
-        assert result["output_dir"] == "./media"
+        assert Path(result["output_dir"]) == (tmp_path / "media").resolve()
         assert result["categories"] == ["stories", "posts"]
         assert result["category_profiles"]["stories"] == ["story_user"]
         assert result["category_profiles"]["posts"] == ["post_user"]

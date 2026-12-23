@@ -1046,6 +1046,8 @@
     $("view-tabs").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.view; if (v) switchView(v); });
     $("btn-quick-add").onclick = () => addProfileQuick($("quick-username").value);
     $("quick-username").addEventListener("keydown", (e) => { if (e.key === "Enter") addProfileQuick($("quick-username").value); });
+    $("onb-username").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-onb-start").click(); });
+    $("cfg-new-username").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-add-profile").click(); });
     $("btn-onb-start").onclick = () => addProfileQuick(
       $("onb-username").value,
       {
