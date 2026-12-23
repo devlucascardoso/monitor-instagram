@@ -7,6 +7,20 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
+### Fixed
+- Live progress handler now survives `configure_logging()` and non-preserved log `FileHandler`s are closed on run completion (prevents Windows `WinError 32` file locks).
+- Windows `TwiceDaily` scheduling via UI now splits comma-separated `-AtTimes` properly.
+- Replaced fixed `.single_run_config.tmp.json` with `tempfile.mkstemp` to prevent race conditions during concurrent requests.
+- Home profile rings keep avatars and counts when filtering by category (e.g., `Reels`).
+- POSIX `cron` line generation now emits one line per schedule when minutes differ and quotes directories containing spaces with `shlex.quote`.
+- Extracted UI runner, scheduling, and config validation into `curation_jobs.py` and guarded `CurationStore` (`_cache`, `_history`, `_caption_cache`) with `threading.RLock`.
+- Preserved `category_profiles`-only usernames during v1→v2 migration and respected empty category lists so profiles can be paused cleanly.
+- Unified `build_single_profile_config` via v1→v2 migration to prevent leaking unintended categories on single-profile v1 runs.
+- Resolved relative `output_dir`, `state_dir`, and `log_dir` against `config_path.parent` in `load_config()`.
+- Added `Enter` key submission to onboarding (`#onb-username`) and config (`#cfg-new-username`) inputs.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

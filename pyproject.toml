@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "monitor-instagram"
-version = "0.3.0"
+version = "0.3.1"
 description = "Automacao focada em nao perder stories de perfis selecionados do Instagram."
 readme = "README.md"
 requires-python = ">=3.11"
