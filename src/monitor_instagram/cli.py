@@ -128,8 +128,9 @@ def cli(argv: list[str] | None = None) -> int:
 
     if args.command == "test-notify":
         from .alerts import send_test_notification
-        from dotenv import load_dotenv
         try:
+            from dotenv import load_dotenv  # pyrefly: ignore[missing-import]
+
             load_dotenv()
         except ImportError:
             pass  # dotenv not installed; rely on actual env vars

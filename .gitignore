@@ -31,6 +31,9 @@ desenvolvimento_local/
 .env.*
 !.env.example
 config.json
+config.json.bak
+config.json.tmp
+.single_run_config.tmp.json
 
 # Local notes / agent instructions
 feature_plan.md
