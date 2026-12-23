@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,26 +53,29 @@ class CurationStore:
 
     def __init__(self, base_dir: Path) -> None:
         self.base_dir = base_dir.resolve()
+        self._lock = threading.RLock()
         self._history: list[MoveRecord] = []
         self._cache: dict[str, list[MediaItem]] = {}
         self._caption_cache: dict[tuple[str, str], str] = {}
 
     def invalidate_cache(self, bucket: str | None = None) -> None:
         """Limpa o cache em memória de um bucket específico ou de todos."""
-        if bucket is None:
-            self._cache.clear()
-            self._caption_cache.clear()
-        else:
-            self._cache.pop(bucket, None)
-            if bucket == "pending":
+        with self._lock:
+            if bucket is None:
+                self._cache.clear()
                 self._caption_cache.clear()
+            else:
+                self._cache.pop(bucket, None)
+                if bucket == "pending":
+                    self._caption_cache.clear()
 
     def _get_bucket_items(self, bucket: str, *, refresh: bool = False) -> list[MediaItem]:
-        if refresh or bucket not in self._cache:
-            root = self.bucket_root(bucket)
-            scanned = self._scan_bucket(root, bucket, category="all", profile=None) if root.exists() else []
-            self._cache[bucket] = sorted(scanned, key=lambda it: (it.profile, it.date_folder, it.filename), reverse=True)
-        return self._cache[bucket]
+        with self._lock:
+            if refresh or bucket not in self._cache:
+                root = self.bucket_root(bucket)
+                scanned = self._scan_bucket(root, bucket, category="all", profile=None) if root.exists() else []
+                self._cache[bucket] = sorted(scanned, key=lambda it: (it.profile, it.date_folder, it.filename), reverse=True)
+            return list(self._cache[bucket])
 
     def query_bucket(
         self,
@@ -135,9 +139,10 @@ class CurationStore:
         shutil.move(str(source), str(destination))
         if from_bucket == "pending":
             self._prune_empty_parents(source.parent, self.bucket_root("pending") / profile / category)
-        record = MoveRecord(source=source, destination=destination, from_bucket=from_bucket, to_bucket=to_bucket)
-        self._history.append(record)
-        self._update_cache_after_move(from_bucket, relpath, to_bucket, destination)
+        with self._lock:
+            record = MoveRecord(source=source, destination=destination, from_bucket=from_bucket, to_bucket=to_bucket)
+            self._history.append(record)
+            self._update_cache_after_move(from_bucket, relpath, to_bucket, destination)
         return record
 
     def _update_cache_after_move(self, from_bucket: str, relpath: str, to_bucket: str, destination: Path) -> None:
@@ -151,16 +156,17 @@ class CurationStore:
 
     def undo_last(self) -> MoveRecord | None:
         """Desfaz a última movimentação registrada na sessão atual."""
-        if not self._history:
-            return None
-        last = self._history.pop()
-        if not last.destination.is_file():
-            return None
-        last.source.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(last.destination), str(last.source))
-        self.invalidate_cache(last.from_bucket)
-        self.invalidate_cache(last.to_bucket)
-        return last
+        with self._lock:
+            if not self._history:
+                return None
+            last = self._history.pop()
+            if not last.destination.is_file():
+                return None
+            last.source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(last.destination), str(last.source))
+            self.invalidate_cache(last.from_bucket)
+            self.invalidate_cache(last.to_bucket)
+            return last
 
     def bucket_size_bytes(self, bucket: str, category: str = "all") -> int:
         """Retorna a soma em bytes das mídias existentes no bucket/categoria."""
@@ -181,8 +187,9 @@ class CurationStore:
             path.unlink()
             removed += 1
             self._prune_empty_parents(path.parent, root)
-        self._history = [rec for rec in self._history if rec.to_bucket != "discarded" and rec.from_bucket != "discarded"]
-        self.invalidate_cache("discarded")
+        with self._lock:
+            self._history = [rec for rec in self._history if rec.to_bucket != "discarded" and rec.from_bucket != "discarded"]
+            self.invalidate_cache("discarded")
         return removed, freed
 
     def read_caption(self, bucket: str, relpath: str) -> str:

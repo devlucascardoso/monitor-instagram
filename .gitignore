@@ -33,7 +33,7 @@ desenvolvimento_local/
 config.json
 config.json.bak
 config.json.tmp
-.single_run_config.tmp.json
+.single_run_*.tmp.json
 
 # Local notes / agent instructions
 feature_plan.md

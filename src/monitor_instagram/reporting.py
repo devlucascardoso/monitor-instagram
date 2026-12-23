@@ -99,7 +99,14 @@ def configure_logging(log_dir: Path, run_id: str) -> Path:
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"stories_run_{run_id}.log"
 
-    LOGGER.handlers.clear()
+    for handler in list(LOGGER.handlers):
+        if getattr(handler, "preserve_across_runs", False):
+            continue
+        LOGGER.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
     LOGGER.setLevel(logging.INFO)
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 

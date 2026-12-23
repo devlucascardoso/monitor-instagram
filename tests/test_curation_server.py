@@ -509,3 +509,60 @@ def test_api_feed_thumb_single_profile_run_e_schedule(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_regressao_configure_logging_feed_reels_e_cron_minutos(tmp_path: Path) -> None:
+    import time
+    from monitor_instagram.curation_jobs import build_cron_lines
+    from monitor_instagram.reporting import configure_logging, LOGGER
+
+    img = tmp_path / "downloads" / "alice" / "posts" / "2026-12-22" / "cover.jpg"
+    img.parent.mkdir(parents=True, exist_ok=True)
+    img.write_bytes(b"imgdata")
+    (tmp_path / "config.json").write_text(
+        json.dumps({"version": 2, "profiles": [{"username": "alice", "stories": True, "posts": True}]}),
+        encoding="utf-8",
+    )
+
+    def real_log_run(cfg_path: str) -> int:
+        configure_logging(tmp_path / "runs" / "logs", "r-live")
+        LOGGER.info("Processando @alice apos configure_logging")
+        return 0
+
+    server = create_curation_server(tmp_path, port=0, run_fn=real_log_run)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        # #4: filtro category=reels deve preservar thumb_url e contagem das bolinhas
+        reels_feed = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&category=reels").read().decode("utf-8"))
+        assert reels_feed["items"] == []
+        alice = next(p for p in reels_feed["profiles"] if p["profile"] == "alice")
+        assert alice["count"] == 1
+        assert alice["thumb_url"].endswith("/alice/posts/2026-12-22/cover.jpg")
+
+        # #1: handler de progresso ao vivo sobrevive a configure_logging()
+        req = urllib.request.Request(
+            f"{base_url}/api/run",
+            data=json.dumps({"profile": "alice"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base_url},
+            method="POST",
+        )
+        assert urllib.request.urlopen(req).status == 202
+        for _ in range(40):
+            st = json.loads(urllib.request.urlopen(f"{base_url}/api/run-status").read().decode("utf-8"))
+            if not st["running"]:
+                break
+            time.sleep(0.05)
+        assert "Processando @alice apos configure_logging" in st["last_log"]
+        assert not list(tmp_path.glob(".single_run_*.tmp.json"))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # #5: minutos diferentes geram 2 linhas cron separadas
+    cron = build_cron_lines("twice_daily", 1, ["09:30", "21:00"], Path("/app"))
+    lines = cron.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("30 9 * * *")
+    assert lines[1].startswith("0 21 * * *")

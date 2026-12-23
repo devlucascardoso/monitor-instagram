@@ -87,7 +87,13 @@ $triggerSummary = ""
 $taskDescription = ""
 
 if ($Schedule -eq "TwiceDaily") {
-    $uniqueTimes = @($AtTimes | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $uniqueTimes = @(
+        $AtTimes |
+            ForEach-Object { $_ -split "," } |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ } |
+            Select-Object -Unique
+    )
     if (-not $uniqueTimes -or $uniqueTimes.Count -lt 1) {
         throw "AtTimes precisa ter pelo menos um horario quando Schedule=TwiceDaily."
     }

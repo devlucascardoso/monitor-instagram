@@ -1,4 +1,4 @@
-"""Servidor HTTP local sob demanda para triagem visual Split-View."""
+"""Servidor HTTP local sob demanda para Home, Perfil, Triagem Split-View, Config e Diagnóstico."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import json
 import logging
 import mimetypes
 import os
-import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -17,8 +17,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .config_runtime import normalize_highlights_config, normalize_posts_config, normalize_reels_config
-from .config_v2 import is_config_v2, migrate_config_v1_to_v2, normalize_config_v2_to_runtime
+from .config_v2 import is_config_v2, migrate_config_v1_to_v2
+from .curation_jobs import (
+    RunProgressLogHandler,
+    build_single_profile_config,
+    collect_recent_errors,
+    default_apply_schedule,
+    empty_v2_config,
+    validate_schedule_payload,
+    validate_v2_config_payload,
+)
 from .curation_store import CurationStore
 from .extractors.common import is_valid_instagram_username
 from .reporting import LOGGER as RUNTIME_LOGGER
@@ -28,60 +36,12 @@ UI_HTML_PATH = Path(__file__).with_name("curation_ui.html")
 RevealCallable = Callable[[str, str], Path]
 RunCallable = Callable[[str], int]
 ScheduleCallable = Callable[[dict[str, object]], dict[str, object]]
-_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
 def _default_run_collector(config_path: str) -> int:
     from .main import main
 
     return main(config_path)
-
-
-class _RunProgressLogHandler(logging.Handler):
-    """Captures runtime log messages into CurationHttpServer live progress state."""
-
-    def __init__(self, on_message: Callable[[str], None]) -> None:
-        super().__init__(level=logging.INFO)
-        self._on_message = on_message
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            self._on_message(record.getMessage())
-        except Exception:
-            return
-
-
-def _default_apply_schedule(options: dict[str, object], base_dir: Path) -> dict[str, object]:
-    mode = str(options["mode"])
-    interval = int(options["interval_hours"])
-    times = [str(t) for t in options["at_times"]]  # type: ignore[union-attr]
-    add_logon = bool(options["add_logon_trigger"])
-    dry_run = bool(options["dry_run"])
-
-    if mode == "hourly":
-        cron_line = f"0 */{interval} * * * cd {base_dir} && .venv/bin/python -m monitor_instagram run --config config.json"
-    else:
-        hours = ",".join(str(int(t.split(":")[0])) for t in times)
-        minute = int(times[0].split(":")[1]) if times else 0
-        cron_line = f"{minute} {hours} * * * cd {base_dir} && .venv/bin/python -m monitor_instagram run --config config.json"
-
-    if os.name == "nt" and not dry_run:
-        script_path = base_dir / "scripts" / "windows" / "register_stories_task.ps1"
-        if not script_path.is_file():
-            raise ValueError(f"Script nao encontrado: {script_path}")
-        cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script_path), "-Force"]
-        if mode == "hourly":
-            cmd.extend(["-Schedule", "Hourly", "-HourlyIntervalHours", str(interval)])
-        else:
-            cmd.extend(["-Schedule", "TwiceDaily", "-AtTimes", ",".join(times)])
-        if not add_logon:
-            cmd.append("-AddLogonTrigger:$false")
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
-        if proc.returncode != 0:
-            raise ValueError((proc.stderr or proc.stdout or "Falha ao registrar tarefa no Windows").strip())
-        return {"applied": True, "platform": "windows", "cron_line": cron_line, "output": (proc.stdout or "").strip()}
-
-    return {"applied": False, "platform": "windows" if os.name == "nt" else "posix", "cron_line": cron_line, "output": ""}
 
 
 class CurationHttpServer(ThreadingHTTPServer):
@@ -100,7 +60,7 @@ class CurationHttpServer(ThreadingHTTPServer):
         self.base_dir = Path(base_dir).resolve() if base_dir is not None else store.base_dir
         self.reveal_fn = reveal_fn or store.reveal_in_explorer
         self.run_fn = run_fn or _default_run_collector
-        self.schedule_fn = schedule_fn or (lambda opts: _default_apply_schedule(opts, self.base_dir))
+        self.schedule_fn = schedule_fn or (lambda opts: default_apply_schedule(opts, self.base_dir))
         self._run_lock = threading.Lock()
         self._run_state: dict[str, object] = {
             "running": False,
@@ -152,7 +112,7 @@ class CurationHttpServer(ThreadingHTTPServer):
         def _worker() -> None:
             exit_code: int | None = None
             error = ""
-            handler = _RunProgressLogHandler(self._append_run_log)
+            handler = RunProgressLogHandler(self._append_run_log)
             prev_level = RUNTIME_LOGGER.level
             if prev_level == logging.NOTSET or prev_level > logging.INFO:
                 RUNTIME_LOGGER.setLevel(logging.INFO)
@@ -178,7 +138,7 @@ class CurationHttpServer(ThreadingHTTPServer):
 
 
 class CurationRouteResponder(BaseHTTPRequestHandler):
-    """Serve a tela Split-View, mídia com suporte a Range e ações de mover/desfazer."""
+    """Serve a UI local, mídia com suporte a Range e ações de mover/desfazer/executar."""
 
     server: CurationHttpServer
 
@@ -227,28 +187,20 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
             self._send_json({"error": "forbidden origin"}, HTTPStatus.FORBIDDEN)
             return
         parsed = urlparse(self.path)
-        if parsed.path == "/api/move":
-            self._handle_move()
+        routes = {
+            "/api/move": self._handle_move,
+            "/api/undo": self._handle_undo,
+            "/api/empty-discarded": self._handle_empty_discarded,
+            "/api/reveal": self._handle_reveal,
+            "/api/config": self._handle_save_config,
+            "/api/run": self._handle_run,
+            "/api/schedule": self._handle_schedule,
+        }
+        handler = routes.get(parsed.path)
+        if handler is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
             return
-        if parsed.path == "/api/undo":
-            self._handle_undo()
-            return
-        if parsed.path == "/api/empty-discarded":
-            self._handle_empty_discarded()
-            return
-        if parsed.path == "/api/reveal":
-            self._handle_reveal()
-            return
-        if parsed.path == "/api/config":
-            self._handle_save_config()
-            return
-        if parsed.path == "/api/run":
-            self._handle_run()
-            return
-        if parsed.path == "/api/schedule":
-            self._handle_schedule()
-            return
-        self.send_error(HTTPStatus.NOT_FOUND)
+        handler()
 
     def _handle_feed(self, query: str) -> None:
         params = parse_qs(query)
@@ -262,24 +214,26 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         except ValueError:
             limit = 60
         try:
-            profiles, raw_items, bucket_bytes = self.server.store.query_bucket(
-                bucket=bucket, category=category, profile=profile, refresh=refresh
+            all_profiles, all_items, bucket_bytes = self.server.store.query_bucket(
+                bucket=bucket, category="all", profile=None, refresh=refresh
             )
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         thumbs: dict[str, str] = {}
-        for it in raw_items:
+        for it in all_items:
             if it.kind == "image" and it.profile not in thumbs:
                 encoded_rel = "/".join(quote(part, safe="") for part in it.relpath.split("/"))
                 thumbs[it.profile] = f"/media/{quote(it.bucket, safe='')}/{encoded_rel}"
-        enriched_profiles = [
-            {**p, "thumb_url": thumbs.get(str(p.get("profile", "")), "")} for p in profiles
-        ]
-        filtered = raw_items
+        enriched_profiles = [{**p, "thumb_url": thumbs.get(str(p.get("profile", "")), "")} for p in all_profiles]
+
+        filtered = all_items if category == "all" else [it for it in all_items if it.category == category]
+        if profile:
+            filtered = [it for it in filtered if it.profile == profile]
         if search:
             filtered = [
-                it for it in raw_items if search in it.profile.lower() or search in it.filename.lower() or search in it.date_folder.lower()
+                it for it in filtered
+                if search in it.profile.lower() or search in it.filename.lower() or search in it.date_folder.lower()
             ]
         self._send_json(
             {
@@ -308,12 +262,16 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
                 self._send_json({"error": f"profile username invalid: {raw_profile!r}"}, HTTPStatus.BAD_REQUEST)
                 return
             try:
-                single_cfg = _build_single_profile_config(config_path, raw_profile)
+                single_cfg = build_single_profile_config(config_path, raw_profile)
+                fd, tmp_name = tempfile.mkstemp(
+                    dir=self.server.base_dir, prefix=".single_run_", suffix=".tmp.json", text=True
+                )
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(single_cfg, ensure_ascii=False, indent=2) + "\n")
+                cleanup_path = Path(tmp_name)
             except (ValueError, OSError, json.JSONDecodeError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
-            cleanup_path = self.server.base_dir / ".single_run_config.tmp.json"
-            cleanup_path.write_text(json.dumps(single_cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             target_cfg_path = cleanup_path
         if not self.server.start_background_run(target_cfg_path, profile=raw_profile, cleanup_path=cleanup_path):
             self._send_json({"error": "coleta ja esta em andamento", "status": self.server.get_run_status()}, HTTPStatus.CONFLICT)
@@ -323,7 +281,7 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
     def _handle_schedule(self) -> None:
         try:
             payload = self._read_json()
-            options = _validate_schedule_payload(payload)
+            options = validate_schedule_payload(payload)
             result = self.server.schedule_fn(options)
         except (ValueError, json.JSONDecodeError, OSError, subprocess.SubprocessError) as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -410,9 +368,7 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             record = self.server.store.move_item(
-                str(payload["from_bucket"]),
-                str(payload["relpath"]),
-                str(payload["to_bucket"]),
+                str(payload["from_bucket"]), str(payload["relpath"]), str(payload["to_bucket"])
             )
         except (KeyError, ValueError, FileNotFoundError, json.JSONDecodeError) as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -443,7 +399,7 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
                 snapshot = build_status_snapshot(config_path=str(config_path))
                 log_dir = Path(snapshot["paths"]["log_dir"])
                 _, latest_report = _latest_run_report(log_dir)
-                snapshot["recent_errors"] = _collect_recent_errors(latest_report)
+                snapshot["recent_errors"] = collect_recent_errors(latest_report)
                 snapshot["config_exists"] = True
                 self._send_json(snapshot)
                 return
@@ -460,14 +416,14 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
                 "storage": {"downloads_bytes": 0, "downloads_human": "0 B"},
                 "weekly_trend": {"window_days": 7, "days_with_data": 0, "runs_total": 0, "downloaded_total": 0, "failed_downloads_total": 0},
                 "provider_availability": _build_provider_availability(log_dir),
-                "recent_errors": _collect_recent_errors(latest_report),
+                "recent_errors": collect_recent_errors(latest_report),
             }
         )
 
     def _handle_get_config(self) -> None:
         config_path = self.server.base_dir / "config.json"
         if not config_path.is_file():
-            self._send_json({"exists": False, "config": _empty_v2_config()})
+            self._send_json({"exists": False, "config": empty_v2_config()})
             return
         try:
             raw = json.loads(config_path.read_text(encoding="utf-8"))
@@ -483,7 +439,7 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         tmp_path = self.server.base_dir / "config.json.tmp"
         try:
             payload = self._read_json()
-            validated = _validate_v2_config_payload(payload)
+            validated = validate_v2_config_payload(payload)
             config_path = self.server.base_dir / "config.json"
             if config_path.is_file():
                 shutil.copy2(config_path, self.server.base_dir / "config.json.bak")
@@ -518,118 +474,6 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
-
-def _empty_v2_config() -> dict[str, object]:
-    return {
-        "version": 2,
-        "app": {"download_dir": "./downloads", "state_dir": "./state", "log_dir": "./runs/logs", "language": "pt-BR"},
-        "profiles": [],
-        "posts": {"lookback_days": 3, "max_pages": 1, "max_items_per_profile": 30, "download_unknown_date": False},
-    }
-
-
-def _collect_recent_errors(report: dict[str, object] | None, limit: int = 12) -> list[dict[str, str]]:
-    if not report:
-        return []
-    errors: list[dict[str, str]] = []
-    for category, block in [
-        ("stories", report),
-        ("posts", report.get("posts")),
-        ("reels", report.get("reels")),
-        ("highlights", report.get("highlights")),
-    ]:
-        if not isinstance(block, dict):
-            continue
-        profiles = block.get("profiles")
-        if not isinstance(profiles, list):
-            continue
-        for profile in profiles:
-            if not isinstance(profile, dict):
-                continue
-            username = str(profile.get("username", ""))
-            for err in profile.get("extractor_errors", []) if isinstance(profile.get("extractor_errors"), list) else []:
-                errors.append({"category": category, "username": username, "error": str(err)})
-                if len(errors) >= limit:
-                    return errors
-    return errors
-
-
-def _validate_v2_config_payload(payload: dict[str, object]) -> dict[str, object]:
-    if not isinstance(payload, dict):
-        raise ValueError("config payload must be a JSON object")
-    raw_profiles = payload.get("profiles")
-    if not isinstance(raw_profiles, list):
-        raise ValueError("profiles must be a list")
-    cleaned_profiles: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for entry in raw_profiles:
-        if not isinstance(entry, dict):
-            raise ValueError(f"profile entry invalid: {entry!r}. Expected object")
-        username = str(entry.get("username", "")).strip().lstrip("@")
-        if not is_valid_instagram_username(username):
-            raise ValueError(
-                f"profile username invalid: {username!r}. Expected Instagram handle (A-Z, a-z, 0-9, '.', '_', 1-30 chars)"
-            )
-        if username.lower() in seen:
-            continue
-        seen.add(username.lower())
-        cleaned_profiles.append(
-            {
-                "username": username,
-                "stories": bool(entry.get("stories", True)),
-                "posts": bool(entry.get("posts", False)),
-                "reels": bool(entry.get("reels", False)),
-                "highlights": bool(entry.get("highlights", False)),
-            }
-        )
-    candidate = dict(payload)
-    candidate["version"] = 2
-    candidate["profiles"] = cleaned_profiles
-    runtime = normalize_config_v2_to_runtime(candidate)
-    runtime["posts"] = normalize_posts_config(runtime.get("posts"))
-    runtime["reels"] = normalize_reels_config(runtime.get("reels"))
-    runtime["highlights"] = normalize_highlights_config(runtime.get("highlights"))
-    return candidate
-
-
-def _build_single_profile_config(config_path: Path, profile: str) -> dict[str, object]:
-    raw = json.loads(config_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError("config.json must be a JSON object")
-    cfg = dict(raw)
-    raw_profiles = cfg.get("profiles", [])
-    if is_config_v2(cfg):
-        matched = [
-            p for p in raw_profiles if isinstance(p, dict) and str(p.get("username", "")).strip().lower() == profile.lower()
-        ]
-        cfg["profiles"] = matched or [{"username": profile, "stories": True, "posts": False, "reels": False, "highlights": False}]
-    else:
-        cfg["profiles"] = [profile]
-        if isinstance(cfg.get("category_profiles"), dict):
-            cfg["category_profiles"] = {}
-    return cfg
-
-
-def _validate_schedule_payload(payload: dict[str, object]) -> dict[str, object]:
-    mode = str(payload.get("mode", "hourly")).strip().lower()
-    if mode not in {"hourly", "twice_daily"}:
-        raise ValueError(f"schedule.mode invalid: {mode!r}. Expected 'hourly' or 'twice_daily'")
-    interval = payload.get("interval_hours", 1)
-    if isinstance(interval, bool) or not isinstance(interval, int) or interval < 1 or interval > 23:
-        raise ValueError(f"schedule.interval_hours invalid: {interval!r}. Expected int 1..23")
-    raw_times = payload.get("at_times", ["10:00", "22:00"])
-    if isinstance(raw_times, str):
-        raw_times = [item.strip() for item in raw_times.split(",") if item.strip()]
-    if not isinstance(raw_times, list) or not raw_times or not all(isinstance(t, str) and _HHMM_RE.match(t.strip()) for t in raw_times):
-        raise ValueError(f"schedule.at_times invalid: {raw_times!r}. Expected HH:MM list")
-    return {
-        "mode": mode,
-        "interval_hours": interval,
-        "at_times": [str(t).strip() for t in raw_times],
-        "add_logon_trigger": bool(payload.get("add_logon_trigger", True)),
-        "dry_run": bool(payload.get("dry_run", False)),
-    }
 
 
 def create_curation_server(
