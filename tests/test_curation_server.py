@@ -407,3 +407,105 @@ def test_api_run_background_e_protecao_csrf(tmp_path: Path) -> None:
         release.set()
         server.shutdown()
         server.server_close()
+
+
+def test_api_feed_thumb_single_profile_run_e_schedule(tmp_path: Path) -> None:
+    import time
+
+    img = tmp_path / "downloads" / "alice" / "posts" / "2026-12-22" / "cover.jpg"
+    img.parent.mkdir(parents=True, exist_ok=True)
+    img.write_bytes(b"imgdata")
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "profiles": [
+                    {"username": "alice", "stories": True, "posts": True, "reels": False, "highlights": False},
+                    {"username": "bob", "stories": True, "posts": False, "reels": False, "highlights": False},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured_profiles: list[list[str]] = []
+    captured_schedules: list[dict[str, object]] = []
+
+    def fake_run(cfg_path: str) -> int:
+        from monitor_instagram.reporting import LOGGER
+
+        parsed = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
+        captured_profiles.append([p["username"] for p in parsed.get("profiles", [])])
+        LOGGER.info("Processando @alice (1/1)")
+        return 0
+
+    def fake_schedule(opts: dict[str, object]) -> dict[str, object]:
+        captured_schedules.append(opts)
+        return {"applied": True, "platform": "windows", "cron_line": "0 */2 * * *"}
+
+    server = create_curation_server(tmp_path, port=0, run_fn=fake_run, schedule_fn=fake_schedule)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        feed = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending").read().decode("utf-8"))
+        alice = next(p for p in feed["profiles"] if p["profile"] == "alice")
+        assert alice["thumb_url"].endswith("/alice/posts/2026-12-22/cover.jpg")
+
+        bad_prof = urllib.request.Request(
+            f"{base_url}/api/run",
+            data=json.dumps({"profile": "../../evil"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base_url},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad_prof)
+        assert exc.value.code == 400
+
+        single_req = urllib.request.Request(
+            f"{base_url}/api/run",
+            data=json.dumps({"profile": "alice"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base_url},
+            method="POST",
+        )
+        assert urllib.request.urlopen(single_req).status == 202
+        for _ in range(40):
+            st = json.loads(urllib.request.urlopen(f"{base_url}/api/run-status").read().decode("utf-8"))
+            if not st["running"]:
+                break
+            time.sleep(0.05)
+        assert captured_profiles == [["alice"]]
+        assert "Processando @alice (1/1)" in st["last_log"]
+        assert not (tmp_path / ".single_run_config.tmp.json").exists()
+
+        sched_req = urllib.request.Request(
+            f"{base_url}/api/schedule",
+            data=json.dumps({"mode": "hourly", "interval_hours": 2, "add_logon_trigger": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base_url},
+            method="POST",
+        )
+        sched_res = json.loads(urllib.request.urlopen(sched_req).read().decode("utf-8"))
+        assert sched_res["applied"] is True
+        assert captured_schedules[0]["interval_hours"] == 2
+
+        bad_sched = urllib.request.Request(
+            f"{base_url}/api/schedule",
+            data=json.dumps({"mode": "hourly", "interval_hours": 99}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base_url},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad_sched)
+        assert exc.value.code == 400
+
+        evil_sched = urllib.request.Request(
+            f"{base_url}/api/schedule",
+            data=json.dumps({"mode": "hourly", "interval_hours": 1}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(evil_sched)
+        assert exc.value.code == 403
+    finally:
+        server.shutdown()
+        server.server_close()

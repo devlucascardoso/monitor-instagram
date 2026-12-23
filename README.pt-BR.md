@@ -12,6 +12,8 @@
 
 ✅ **Privacidade & local-first:** Nao precisa de login no Instagram (download anonimo via providers de terceiros). Nao armazenamos credenciais nem dados pessoais. Tudo roda localmente e as midias baixadas ficam no seu computador. **Apenas perfis publicos** (por enquanto).
 
+![Monitor Instagram Local Web UI](docs/assets/ui-home.png)
+
 ## Quick Start 🚀
 
 ### 1. Instalar

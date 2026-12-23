@@ -115,10 +115,11 @@
       font-size: 24px; color: var(--muted);
     }
     .ring-inner {
-      width: 100%; height: 100%; border-radius: 50%; background: var(--panel);
+      width: 100%; height: 100%; border-radius: 50%; background: var(--panel); overflow: hidden;
       display: grid; place-items: center; font-weight: 700; font-size: 20px; color: var(--text);
       border: 2px solid var(--panel);
     }
+    .ring-inner img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .ring-badge {
       position: absolute; bottom: -2px; right: -2px; font-size: 11px; font-weight: 700;
       background: var(--accent); color: #fff; border: 2px solid var(--panel);
@@ -449,13 +450,27 @@
         <tbody id="cfg-profiles-body"></tbody>
       </table>
     </div>
-    <div class="card">
+    <div class="card" style="margin-bottom:14px">
       <h3 style="margin:0 0 10px;font-size:15px">Limites de Posts</h3>
       <div class="row">
         <label>Janela (dias): <input type="number" id="cfg-posts-lookback" min="1" max="30" style="width:74px" /></label>
         <label>Máx. páginas: <input type="number" id="cfg-posts-pages" min="1" max="5" style="width:74px" /></label>
         <label>Máx. itens/perfil: <input type="number" id="cfg-posts-items" min="1" max="100" style="width:74px" /></label>
       </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3 style="margin:0 0 10px;font-size:15px">Agendamento Automático</h3>
+      <div class="row">
+        <select id="sched-mode">
+          <option value="hourly">A cada X horas</option>
+          <option value="twice_daily">Horários fixos (2x ao dia)</option>
+        </select>
+        <label id="sched-interval-wrap">Intervalo (h): <input type="number" id="sched-interval" min="1" max="23" value="1" style="width:68px" /></label>
+        <label id="sched-times-wrap" style="display:none">Horários: <input type="text" id="sched-times" value="10:00,22:00" style="width:130px" /></label>
+        <label><input type="checkbox" id="sched-logon" checked /> Rodar ao ligar (Windows)</label>
+        <button class="primary small" id="btn-apply-schedule">Aplicar agendamento</button>
+      </div>
+      <div id="sched-result" class="stat-label" style="margin-top:10px"></div>
     </div>
   </section>
 
@@ -583,10 +598,15 @@
     }
 
     /* Background Run */
-    async function triggerRunNow() {
+    async function triggerRunNow(profile = "") {
       const btn = $("btn-run-now");
       btn.disabled = true;
-      const res = await fetch("/api/run", { method: "POST" });
+      const body = profile ? JSON.stringify({ profile }) : "{}";
+      const res = await fetch("/api/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409) {
         showToast("Coleta já em andamento...");
@@ -598,7 +618,7 @@
         showToast(data.error || "Não foi possível iniciar a coleta");
         return;
       }
-      showToast("Coleta iniciada em segundo plano");
+      showToast(profile ? `Atualizando @${profile}...` : "Coleta iniciada em segundo plano");
       pollRunStatus();
     }
 
@@ -612,9 +632,11 @@
           state.wasRunning = true;
           btn.disabled = true;
           el.className = "run-status running";
-          el.textContent = "Baixando...";
+          const txt = st.last_log || "Baixando...";
+          el.textContent = txt.length > 42 ? txt.slice(0, 40) + "…" : txt;
+          el.title = txt;
           clearTimeout(state.runPolling);
-          state.runPolling = setTimeout(pollRunStatus, 2500);
+          state.runPolling = setTimeout(pollRunStatus, 1800);
           return;
         }
         btn.disabled = false;
@@ -657,6 +679,7 @@
       $("rings-card").style.display = showOnb ? "none" : "block";
 
       const counts = Object.fromEntries(state.feedProfiles.map((p) => [p.profile.toLowerCase(), p.count]));
+      const thumbs = Object.fromEntries(state.feedProfiles.map((p) => [p.profile.toLowerCase(), p.thumb_url || ""]));
       const names = configured.map((p) => p.username);
       for (const p of state.feedProfiles) {
         if (!names.some((n) => n.toLowerCase() === p.profile.toLowerCase())) names.push(p.profile);
@@ -668,10 +691,14 @@
         `<div class="ring-item" id="ring-add-btn"><div class="ring-outer add-ring">+</div><span class="ring-label">Novo perfil</span></div>`,
         ...names.map((name) => {
           const count = counts[name.toLowerCase()] || 0;
+          const thumb = thumbs[name.toLowerCase()] || "";
           const initial = esc(name.charAt(0).toUpperCase() || "@");
+          const avatarHtml = thumb
+            ? `<img src="${esc(thumb)}" alt="${esc(name)}" onerror="this.remove();" />`
+            : initial;
           return `<div class="ring-item" data-open-profile="${esc(name)}">
             <div class="ring-outer ${count ? "" : "empty-ring"}">
-              <div class="ring-inner">${initial}</div>
+              <div class="ring-inner">${avatarHtml}</div>
               ${count ? `<span class="ring-badge">${count}</span>` : ""}
             </div>
             <span class="ring-label">@${esc(name)}</span>
@@ -735,13 +762,20 @@
       const toggles = entry ? [
         ["stories", "Stories"], ["posts", "Posts"], ["reels", "Reels"], ["highlights", "Destaques"]
       ].map(([key, label]) => `<button class="chip-toggle ${entry[key] ? "on" : ""}" data-toggle-cat="${key}">${label} ${entry[key] ? "✓" : ""}</button>`).join("") : "";
+      const thumbItem = state.profileItems.find((it) => it.kind === "image");
+      const heroAvatar = thumbItem
+        ? `<img src="${mediaUrl(thumbItem)}" alt="${esc(name)}" />`
+        : esc(name.charAt(0).toUpperCase());
       $("profile-hero").innerHTML = `
-        <div class="profile-avatar-lg"><div class="ring-inner">${esc(name.charAt(0).toUpperCase())}</div></div>
+        <div class="profile-avatar-lg"><div class="ring-inner">${heroAvatar}</div></div>
         <div class="profile-meta-main">
-          <h1>@${esc(name)} ${entry ? `<span class="status-pill">Monitorando</span>` : ""}</h1>
+          <h1>@${esc(name)} ${entry ? `<span class="status-pill">Monitorando</span>` : ""}
+            <button class="primary small" id="btn-run-profile">Atualizar @${esc(name)}</button>
+          </h1>
           <div class="profile-stats"><strong>${state.profileItems.length}</strong> mídia(s) exibida(s) em <strong>${esc(state.profileCat)}</strong></div>
           <div class="row">${toggles}</div>
         </div>`;
+      $("btn-run-profile").onclick = () => triggerRunNow(name);
       $("profile-grid").innerHTML = renderCards(state.profileItems, "Nenhuma mídia pendente para este perfil.");
     }
 
@@ -1020,7 +1054,34 @@
       },
       true
     );
-    $("btn-run-now").onclick = triggerRunNow;
+    $("btn-run-now").onclick = () => triggerRunNow();
+    $("sched-mode").onchange = (e) => {
+      const hourly = e.target.value === "hourly";
+      $("sched-interval-wrap").style.display = hourly ? "" : "none";
+      $("sched-times-wrap").style.display = hourly ? "none" : "";
+    };
+    $("btn-apply-schedule").onclick = async () => {
+      const mode = $("sched-mode").value;
+      const body = {
+        mode,
+        interval_hours: Number($("sched-interval").value) || 1,
+        at_times: $("sched-times").value,
+        add_logon_trigger: $("sched-logon").checked,
+      };
+      const res = await fetch("/api/schedule", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        $("sched-result").textContent = `Erro: ${data.error || "falha ao agendar"}`;
+        showToast("Falha ao aplicar agendamento");
+        return;
+      }
+      $("sched-result").textContent = data.applied
+        ? `Agendamento registrado no Windows! (${data.output || "OK"})`
+        : `Comando cron sugerido: ${data.cron_line}`;
+      showToast(data.applied ? "Agendamento aplicado!" : "Comando cron pronto");
+    };
     $("rings-bar").addEventListener("click", (e) => {
       const target = e.target.closest("[data-open-profile]")?.dataset.openProfile;
       if (target) openProfilePage(target);

@@ -7,6 +7,16 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+- Consumer-friendly local Web UI (`monitor-instagram ui`): Home (`Novidades`) with profile rings, automatic thumbnails, first-run onboarding card, and 4-column visual grid.
+- Profile page view with inline category toggles (`Stories`, `Posts`, `Reels`, `Destaques`) and one-click `Atualizar @perfil` background collection.
+- Background collector runner (`POST /api/run`, `GET /api/run-status`) with live log progress, anti-double-click lock, single-profile runs, and CSRF protection.
+- Automatic scheduling panel (`POST /api/schedule`) supporting Windows Task Scheduler registration and POSIX cron output.
+- Light/dark theme toggle persisted in `localStorage`, plus 1-click launchers (`start.bat` and `start.sh`).
+- Demo screenshot in `docs/assets/ui-home.png` embedded in READMEs.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

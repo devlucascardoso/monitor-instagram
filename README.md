@@ -12,6 +12,8 @@
 
 ✅ **Privacy & local-first:** No Instagram login required (anonymous download via third-party providers). We do not store personal data or credentials. Everything runs locally and downloaded media stays on your machine. **Public profiles only** (for now).
 
+![Monitor Instagram Local Web UI](docs/assets/ui-home.png)
+
 ## Quick Start 🚀
 
 ### 1. Install
