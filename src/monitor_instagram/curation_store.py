@@ -26,6 +26,7 @@ class MediaItem:
     relpath: str
     kind: str
     size_bytes: int
+    mtime: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -278,6 +279,7 @@ class CurationStore:
             return None
         date_folder = parts[2] if len(parts) >= 4 else "sem-data"
         kind = "video" if path.suffix.lower() in VIDEO_EXTENSIONS else "image"
+        stat = path.stat()
         return MediaItem(
             bucket=bucket,
             profile=parts[0],
@@ -286,7 +288,8 @@ class CurationStore:
             filename=path.name,
             relpath=rel.as_posix(),
             kind=kind,
-            size_bytes=path.stat().st_size,
+            size_bytes=stat.st_size,
+            mtime=stat.st_mtime,
         )
 
     def _extract_profile_category(self, bucket: str, path: Path) -> tuple[str, str]:

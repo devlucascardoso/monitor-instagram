@@ -352,13 +352,28 @@ def test_api_feed_e_filtros(curation_url: tuple[str, Path]) -> None:
     assert searched["total_items"] == 1
     assert searched["items"][0]["profile"] == "dav1app"
 
-    # Ordenacao cronologica entre perfis (nao agrupado Z->A por username)
-    newer = tmp_path / "downloads" / "aaa_profile" / "stories" / "2026-12-23" / "s1.jpg"
-    newer.parent.mkdir(parents=True, exist_ok=True)
-    newer.write_bytes(b"img2")
-    ordered = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&refresh=1&limit=2").read().decode("utf-8"))
-    assert ordered["items"][0]["profile"] == "aaa_profile"
-    assert ordered["items"][1]["profile"] == "alice"
+    # Ordenacao por mtime real: mesmo dia (nao Z->A por username) e highlights antigo nao fura fila
+    import os
+
+    older_hl = tmp_path / "downloads" / "mid_profile" / "highlights" / "viagem_2026_hl_1" / "h1.jpg"
+    older_hl.parent.mkdir(parents=True, exist_ok=True)
+    older_hl.write_bytes(b"hl")
+    os.utime(older_hl, (1000.0, 1000.0))
+
+    same_day_old = tmp_path / "downloads" / "zzz_profile" / "stories" / "2026-12-23" / "zzz_profile_s1.jpg"
+    same_day_old.parent.mkdir(parents=True, exist_ok=True)
+    same_day_old.write_bytes(b"old")
+    os.utime(same_day_old, (2000.0, 2000.0))
+
+    same_day_new = tmp_path / "downloads" / "aaa_profile" / "stories" / "2026-12-23" / "aaa_profile_s1.jpg"
+    same_day_new.parent.mkdir(parents=True, exist_ok=True)
+    same_day_new.write_bytes(b"new")
+    os.utime(same_day_new, (3000.0, 3000.0))
+
+    ordered = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&refresh=1&limit=5").read().decode("utf-8"))
+    profiles_order = [it["profile"] for it in ordered["items"]]
+    assert profiles_order.index("aaa_profile") < profiles_order.index("zzz_profile")
+    assert profiles_order.index("zzz_profile") < profiles_order.index("mid_profile")
 
 
 def test_api_run_background_e_protecao_csrf(tmp_path: Path) -> None:

@@ -242,8 +242,8 @@ class CurationRouteResponder(BaseHTTPRequestHandler):
                 it for it in filtered
                 if search in it.profile.lower() or search in it.filename.lower() or search in it.date_folder.lower()
             ]
-        # Home feed must be chronological across all profiles, not grouped Z->A by username.
-        filtered = sorted(filtered, key=lambda it: (it.date_folder, it.filename, it.profile), reverse=True)
+        # Sort by real file mtime so same-day items and non-date folders (highlights/"sem-data") stay chronological.
+        filtered = sorted(filtered, key=lambda it: (it.mtime, it.filename), reverse=True)
         self._send_json(
             {
                 "profiles": enriched_profiles,
