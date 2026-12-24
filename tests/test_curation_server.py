@@ -352,6 +352,14 @@ def test_api_feed_e_filtros(curation_url: tuple[str, Path]) -> None:
     assert searched["total_items"] == 1
     assert searched["items"][0]["profile"] == "dav1app"
 
+    # Ordenacao cronologica entre perfis (nao agrupado Z->A por username)
+    newer = tmp_path / "downloads" / "aaa_profile" / "stories" / "2026-12-23" / "s1.jpg"
+    newer.parent.mkdir(parents=True, exist_ok=True)
+    newer.write_bytes(b"img2")
+    ordered = json.loads(urllib.request.urlopen(f"{base_url}/api/feed?bucket=pending&refresh=1&limit=2").read().decode("utf-8"))
+    assert ordered["items"][0]["profile"] == "aaa_profile"
+    assert ordered["items"][1]["profile"] == "alice"
+
 
 def test_api_run_background_e_protecao_csrf(tmp_path: Path) -> None:
     import time
